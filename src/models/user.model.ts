@@ -34,6 +34,8 @@ export interface IUserStats {
   totalWorkouts: number;
   totalCalories: number;
   totalMinutes: number;
+  streakDays?: number;
+  lastWorkoutDate?: Date;
 }
 
 export interface IUser extends Document {
@@ -106,6 +108,8 @@ const UserStatsSchema = new Schema<IUserStats>(
     totalWorkouts: { type: Number, default: 0 },
     totalCalories: { type: Number, default: 0 },
     totalMinutes: { type: Number, default: 0 },
+    streakDays: { type: Number, default: 0 },
+    lastWorkoutDate: { type: Date },
   },
   { _id: false }
 );
