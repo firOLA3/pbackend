@@ -105,21 +105,33 @@ async function runTests() {
   console.log('Refresh status:', refreshRes.status, 'New Access Token granted:', Boolean(refreshData.tokens?.accessToken));
   if (refreshRes.status !== 200) throw new Error('Refresh token failed');
 
-  console.log('8️⃣ Test: OAuth Account Linking (Google/Apple)');
-  const oauthRes = await fetch(`${baseUrl}/oauth`, {
+  console.log('8️⃣ Test: OAuth Verification Guard (Rejects Missing/Forged Google Token)');
+  const missingTokenRes = await fetch(`${baseUrl}/oauth`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({
       provider: 'google',
-      providerId: 'google-sub-123456789',
       email: testEmail,
-      name: 'PulseFit Google User',
     }),
   });
-  const oauthData = (await oauthRes.json()) as any;
-  console.log('OAuth linking status:', oauthRes.status, 'Providers:', oauthData.user?.authProviders);
-  if (oauthRes.status !== 200 || !oauthData.user?.authProviders.includes('google')) {
-    throw new Error('OAuth account linking failed');
+  const missingTokenData = (await missingTokenRes.json()) as any;
+  console.log('OAuth missing idToken status:', missingTokenRes.status, missingTokenData.message);
+  if (missingTokenRes.status !== 400) {
+    throw new Error(`Expected 400 for missing Google idToken, got ${missingTokenRes.status}`);
+  }
+
+  const forgedTokenRes = await fetch(`${baseUrl}/oauth`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      provider: 'google',
+      idToken: 'forged.jwt.token',
+    }),
+  });
+  const forgedTokenData = (await forgedTokenRes.json()) as any;
+  console.log('OAuth forged token status:', forgedTokenRes.status, forgedTokenData.message);
+  if (![401, 503].includes(forgedTokenRes.status)) {
+    throw new Error(`Expected 401 or 503 for forged/unconfigured Google idToken, got ${forgedTokenRes.status}`);
   }
 
   console.log('9️⃣ Test: Password Reset Flow');

@@ -38,8 +38,9 @@ export const resetPasswordSchema = z.object({
 
 export const oauthAuthSchema = z.object({
   provider: z.enum(['google', 'apple']),
-  providerId: z.string().min(1, 'Provider user ID is required'),
-  email: z.string().trim().email('Invalid email address').toLowerCase(),
+  idToken: z.string().min(1, 'Identity token is required').optional(),
+  providerId: z.string().min(1).optional(),
+  email: z.string().trim().email('Invalid email address').toLowerCase().optional(),
   name: z.string().optional(),
   avatarUrl: z.string().optional(),
 });

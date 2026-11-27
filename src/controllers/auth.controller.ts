@@ -1,6 +1,8 @@
 import { type Request, type Response, type NextFunction } from 'express';
 import bcrypt from 'bcryptjs';
+import { OAuth2Client } from 'google-auth-library';
 import { User, type IUser } from '../models/user.model.js';
+import { ENV } from '../config/env.js';
 import {
   generateAccessToken,
   generateRefreshToken,
@@ -407,39 +409,119 @@ export const resetPassword = async (req: Request, res: Response, next: NextFunct
   }
 };
 
+const googleOAuthClient = new OAuth2Client();
+
+interface VerifiedOAuthIdentity {
+  providerId: string;
+  email: string;
+  name?: string;
+  avatarUrl?: string;
+}
+
+const createHttpError = (status: number, message: string): Error & { status: number } => {
+  const error = new Error(message) as Error & { status: number };
+  error.status = status;
+  return error;
+};
+
+const verifyGoogleIdentityToken = async (idToken: string): Promise<VerifiedOAuthIdentity> => {
+  const audiences = [
+    ENV.GOOGLE_WEB_CLIENT_ID,
+    ENV.GOOGLE_ANDROID_CLIENT_ID,
+    ENV.GOOGLE_IOS_CLIENT_ID,
+  ]
+    .map((id) => id.trim())
+    .filter(Boolean);
+
+  if (audiences.length === 0) {
+    throw createHttpError(
+      503,
+      'Google Sign-In is not configured on the server yet. Add GOOGLE_WEB_CLIENT_ID to pbackend/.env.'
+    );
+  }
+
+  let payload;
+  try {
+    const ticket = await googleOAuthClient.verifyIdToken({
+      idToken,
+      audience: audiences,
+    });
+    payload = ticket.getPayload();
+  } catch {
+    throw createHttpError(401, 'Invalid or expired Google sign-in token.');
+  }
+
+  if (!payload || !payload.sub || !payload.email) {
+    throw createHttpError(401, 'Google token is missing required account information.');
+  }
+
+  if (!payload.email_verified) {
+    throw createHttpError(403, 'Google account email address is not verified.');
+  }
+
+  return {
+    providerId: payload.sub,
+    email: payload.email.toLowerCase(),
+    name: payload.name,
+    avatarUrl: payload.picture,
+  };
+};
+
 export const oauthLogin = async (req: Request, res: Response, next: NextFunction): Promise<void> => {
   try {
     const validated = oauthAuthSchema.parse(req.body);
-    let user = await User.findOne({ email: validated.email });
+
+    if (validated.provider !== 'google') {
+      res.status(501).json({
+        success: false,
+        message: 'Sign in with Apple verification is not configured yet.',
+      });
+      return;
+    }
+
+    if (!validated.idToken) {
+      res.status(400).json({
+        success: false,
+        message: 'Google idToken is required for authentication.',
+      });
+      return;
+    }
+
+    const identity = await verifyGoogleIdentityToken(validated.idToken);
+    let user = await User.findOne({ email: identity.email });
 
     if (user) {
       // Account linking: if user exists, link provider if not already linked
       const hasProvider = user.authProviders.some(
-        (p) => p.provider === validated.provider && p.providerId === validated.providerId
+        (p) => p.provider === 'google' && p.providerId === identity.providerId
       );
 
       if (!hasProvider) {
         user.authProviders.push({
-          provider: validated.provider,
-          providerId: validated.providerId,
+          provider: 'google',
+          providerId: identity.providerId,
         });
       }
 
-      // OAuth providers verify email by default
+      // Google has verified this email
       user.isEmailVerified = true;
-      if (!user.name && validated.name) user.name = validated.name;
-      if (!user.avatarUrl && validated.avatarUrl) user.avatarUrl = validated.avatarUrl;
+      if (!user.name && (identity.name || validated.name)) {
+        user.name = identity.name || validated.name || '';
+      }
+      if (!user.avatarUrl && (identity.avatarUrl || validated.avatarUrl)) {
+        user.avatarUrl = identity.avatarUrl || validated.avatarUrl;
+      }
     } else {
-      // Create new user via OAuth
+      // Create new user via verified Google identity
       user = new User({
-        email: validated.email,
-        name: validated.name || '',
-        avatarUrl: validated.avatarUrl || '',
+        email: identity.email,
+        name: identity.name || validated.name || '',
+        avatarUrl: identity.avatarUrl || validated.avatarUrl || '',
         isEmailVerified: true,
         authProviders: [
           {
-            provider: validated.provider,
-            providerId: validated.providerId,
+            provider: 'google',
+            providerId: identity.providerId,
           },
         ],
       });
