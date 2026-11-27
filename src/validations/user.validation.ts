@@ -30,9 +30,20 @@ export const updateProfileSchema = z.object({
     .toLowerCase()
     .optional(),
   bio: z.string().max(250, 'Bio cannot exceed 250 characters').optional(),
-  avatarUrl: z.string().url('Avatar must be a valid URL').optional().or(z.literal('')),
+  avatarUrl: z
+    .string()
+    .refine(
+      (val) => val === '' || /^https?:\/\/.+/.test(val) || val.startsWith('/static/'),
+      'Avatar must be a valid URL or static path'
+    )
+    .optional(),
   timezone: z.string().optional(),
   units: z.enum(['metric', 'imperial']).optional(),
+});
+
+export const uploadAvatarSchema = z.object({
+  image: z.string().min(1, 'Image data is required'),
+  mimeType: z.string().optional(),
 });
 
 export const checkUsernameSchema = z.object({

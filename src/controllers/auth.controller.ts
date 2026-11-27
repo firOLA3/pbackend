@@ -25,6 +25,7 @@ import {
   deleteAccountSchema,
 } from '../validations/auth.validation.js';
 import { type AuthenticatedRequest } from '../middleware/auth.middleware.js';
+import { removeLocalAvatarFile } from './user.controller.js';
 
 // Sanitize user object for API responses
 const sanitizeUser = (user: IUser) => {
@@ -40,6 +41,11 @@ const sanitizeUser = (user: IUser) => {
     timezone: user.timezone,
     onboarding: user.onboarding,
     stats: user.stats,
+    points: user.points || 0,
+    level: user.level || 1,
+    unlockedBadges: user.unlockedBadges || [],
+    devices: user.devices,
+    notificationSettings: user.notificationSettings,
     role: user.role,
     createdAt: user.createdAt,
     updatedAt: user.updatedAt,
@@ -547,6 +553,7 @@ export const deleteAccount = async (req: AuthenticatedRequest, res: Response, ne
     const userId = user._id;
 
     // Phase 1 Cascade deletion:
+    await removeLocalAvatarFile(user.avatarUrl);
     // Delete user document
     await User.findByIdAndDelete(userId);
 

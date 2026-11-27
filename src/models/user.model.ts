@@ -30,6 +30,30 @@ export interface IOnboardingData {
   notificationsAllowed?: boolean;
 }
 
+export interface IUnlockedBadge {
+  badgeId: string;
+  unlockedAt: Date;
+}
+
+export interface IDevicesSettings {
+  appleHealth: boolean;
+  googleFit: boolean;
+  readSteps: boolean;
+  readCalories: boolean;
+  readWeight: boolean;
+  readHeartRate: boolean;
+  writeWorkouts: boolean;
+  lastSyncDate?: Date;
+}
+
+export interface INotificationSettings {
+  workoutReminders: boolean;
+  streakAlerts: boolean;
+  communityUpdates: boolean;
+  quietHoursStart: string;
+  quietHoursEnd: string;
+}
+
 export interface IUserStats {
   totalWorkouts: number;
   totalCalories: number;
@@ -54,6 +78,12 @@ export interface IUser extends Document {
   savedWorkouts: string[];
   onboarding: IOnboardingData;
   stats: IUserStats;
+  points: number;
+  level: number;
+  unlockedBadges: IUnlockedBadge[];
+  devices: IDevicesSettings;
+  pushToken?: string;
+  notificationSettings: INotificationSettings;
   role: 'user' | 'admin';
   createdAt: Date;
   updatedAt: Date;
@@ -114,6 +144,39 @@ const UserStatsSchema = new Schema<IUserStats>(
   { _id: false }
 );
 
+const UnlockedBadgeSchema = new Schema<IUnlockedBadge>(
+  {
+    badgeId: { type: String, required: true },
+    unlockedAt: { type: Date, default: Date.now },
+  },
+  { _id: false }
+);
+
+const DevicesSettingsSchema = new Schema<IDevicesSettings>(
+  {
+    appleHealth: { type: Boolean, default: false },
+    googleFit: { type: Boolean, default: false },
+    readSteps: { type: Boolean, default: true },
+    readCalories: { type: Boolean, default: true },
+    readWeight: { type: Boolean, default: false },
+    readHeartRate: { type: Boolean, default: false },
+    writeWorkouts: { type: Boolean, default: true },
+    lastSyncDate: { type: Date },
+  },
+  { _id: false }
+);
+
+const NotificationSettingsSchema = new Schema<INotificationSettings>(
+  {
+    workoutReminders: { type: Boolean, default: true },
+    streakAlerts: { type: Boolean, default: true },
+    communityUpdates: { type: Boolean, default: false },
+    quietHoursStart: { type: String, default: '22:00' },
+    quietHoursEnd: { type: String, default: '06:00' },
+  },
+  { _id: false }
+);
+
 const UserSchema = new Schema<IUser>(
   {
     email: {
@@ -145,6 +208,12 @@ const UserSchema = new Schema<IUser>(
     savedWorkouts: [{ type: String, default: [] }],
     onboarding: { type: OnboardingSchema, default: () => ({}) },
     stats: { type: UserStatsSchema, default: () => ({}) },
+    points: { type: Number, default: 0 },
+    level: { type: Number, default: 1 },
+    unlockedBadges: [UnlockedBadgeSchema],
+    devices: { type: DevicesSettingsSchema, default: () => ({}) },
+    pushToken: { type: String },
+    notificationSettings: { type: NotificationSettingsSchema, default: () => ({}) },
     role: { type: String, enum: ['user', 'admin'], default: 'user' },
   },
   {

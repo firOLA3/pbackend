@@ -1,5 +1,6 @@
 import { Request, Response } from 'express';
 import { Notification } from '../models/notification.model.js';
+import { WorkoutSession } from '../models/session.model.js';
 
 const SEED_NOTIFICATIONS = [
   {
@@ -165,6 +166,59 @@ export const deleteNotification = async (req: Request, res: Response) => {
     res.status(500).json({
       success: false,
       message: 'Failed to delete notification',
+      error: error.message,
+    });
+  }
+};
+
+/**
+ * POST /api/notifications/weekly-summary
+ * Generates an aggregated weekly workout and calorie summary for the authenticated user (Phase 2.5)
+ */
+export const triggerWeeklySummary = async (req: Request, res: Response) => {
+  try {
+    const user = (req as any).user;
+    if (!user) {
+      return res.status(401).json({ success: false, message: 'Authentication required' });
+    }
+
+    const sevenDaysAgo = new Date(Date.now() - 7 * 24 * 60 * 60 * 1000);
+    const recentSessions = await WorkoutSession.find({
+      userId: user._id,
+      status: 'completed',
+      completedAt: { $gte: sevenDaysAgo },
+    });
+
+    const workoutCount = recentSessions.length;
+    const totalCalories = recentSessions.reduce((sum, s) => sum + (s.caloriesBurned || 0), 0);
+
+    const message = workoutCount > 0
+      ? `${workoutCount} workout${workoutCount > 1 ? 's' : ''} and ${totalCalories.toLocaleString()} kcal burned this week. Keep up the momentum!`
+      : `No workouts logged this week yet. Start today to build your streak!`;
+
+    const summaryNotification = await Notification.create({
+      userId: user._id,
+      type: 'weekly_summary',
+      title: 'Your weekly summary is ready',
+      message,
+      timestampText: 'Mon',
+      read: false,
+      section: 'Today',
+      data: {
+        workoutCount,
+        caloriesBurned: totalCalories,
+      },
+    });
+
+    res.status(201).json({
+      success: true,
+      message: 'Weekly summary generated',
+      data: summaryNotification,
+    });
+  } catch (error: any) {
+    res.status(500).json({
+      success: false,
+      message: 'Failed to generate weekly summary',
       error: error.message,
     });
   }

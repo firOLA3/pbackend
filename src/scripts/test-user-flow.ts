@@ -248,7 +248,47 @@ const runIntegrationTest = async () => {
     }
     console.log('   ✅ Correctly rejected duplicate username with HTTP 409 Conflict.');
 
-    console.log('\n🎉 ALL 11/11 ONBOARDING & PROFILE TESTS PASSED PERFECTLY!\n');
+    // 12. Test Avatar Upload & Removal
+    console.log('\n1️⃣2️⃣ Testing Profile Photo Upload (POST /api/users/avatar) & Removal...');
+    const tinyPngBase64 =
+      'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==';
+    const avatarRes = await fetch(`${baseUrl}/users/avatar`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${token1}`,
+      },
+      body: JSON.stringify({
+        image: `data:image/png;base64,${tinyPngBase64}`,
+        mimeType: 'image/png',
+      }),
+    });
+    const avatarData = (await avatarRes.json()) as any;
+    const savedAvatarUrl: string | undefined = avatarData?.data?.avatarUrl;
+    if (!avatarRes.ok || !avatarData.success || !savedAvatarUrl?.startsWith('/static/avatars/')) {
+      throw new Error(`Avatar upload failed: ${JSON.stringify(avatarData)}`);
+    }
+
+    const staticFetchRes = await fetch(`http://localhost:5001${savedAvatarUrl}`);
+    if (!staticFetchRes.ok) {
+      throw new Error(`Uploaded avatar not served at ${savedAvatarUrl}: ${staticFetchRes.status}`);
+    }
+
+    const removeAvatarRes = await fetch(`${baseUrl}/users/profile`, {
+      method: 'PUT',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${token1}`,
+      },
+      body: JSON.stringify({ avatarUrl: '' }),
+    });
+    const removeAvatarData = (await removeAvatarRes.json()) as any;
+    if (!removeAvatarRes.ok || !removeAvatarData.success || removeAvatarData.data.avatarUrl) {
+      throw new Error(`Avatar removal failed: ${JSON.stringify(removeAvatarData)}`);
+    }
+    console.log('   ✅ Avatar uploaded, served statically, and cleanly removed.');
+
+    console.log('\n🎉 ALL 12/12 ONBOARDING & PROFILE TESTS PASSED PERFECTLY!\n');
   } finally {
     // Clean up
     console.log('🧹 Cleaning up test users...');

@@ -1,6 +1,16 @@
 import { Request, Response } from 'express';
 import { WorkoutSession } from '../models/session.model.js';
 import { User } from '../models/user.model.js';
+import { Notification } from '../models/notification.model.js';
+import { INITIAL_ACHIEVEMENTS } from '../models/achievement.model.js';
+
+export const calculateLevel = (points: number): number => {
+  if (points >= 3000) return 5;
+  if (points >= 1500) return 4;
+  if (points >= 750) return 3;
+  if (points >= 250) return 2;
+  return 1;
+};
 
 /**
  * Helper to calculate daily streak based on UTC calendar dates
@@ -93,6 +103,7 @@ export const saveSession = async (req: Request, res: Response): Promise<void> =>
     // 3. Atomically update user totals & calculate streak
     const user = await User.findById(userId);
     let updatedStats = user?.stats;
+    const newlyUnlockedBadges: Array<{ id: string; title: string; description: string; icon?: string }> = [];
 
     if (user) {
       if (!user.stats) {
@@ -119,6 +130,68 @@ export const saveSession = async (req: Request, res: Response): Promise<void> =>
       }
       user.stats.lastWorkoutDate = completedDate;
 
+      // 4. Points & Level Progression (Phase 2)
+      // 50 base points per workout + 10 points per streak day
+      const earnedPoints = 50 + (user.stats.streakDays || 1) * 10;
+      user.points = (user.points || 0) + earnedPoints;
+      user.level = calculateLevel(user.points);
+
+      // 5. Evaluate Badges & Milestones Unlocks (Phase 2)
+      const existingBadgeIds = new Set((user.unlockedBadges || []).map((b) => b.badgeId));
+
+      const checkUnlock = (badgeId: string, condition: boolean) => {
+        if (condition && !existingBadgeIds.has(badgeId)) {
+          const badgeDef = INITIAL_ACHIEVEMENTS.find((a) => a.id === badgeId);
+          if (badgeDef) {
+            newlyUnlockedBadges.push({
+              id: badgeDef.id,
+              title: badgeDef.title,
+              description: badgeDef.description,
+              icon: badgeDef.icon,
+            });
+            if (!user.unlockedBadges) user.unlockedBadges = [];
+            user.unlockedBadges.push({
+              badgeId: badgeDef.id,
+              unlockedAt: completedDate,
+            });
+            existingBadgeIds.add(badgeId);
+          }
+        }
+      };
+
+      // Check conditions
+      checkUnlock('starter', (user.stats.totalWorkouts || 0) >= 1);
+      checkUnlock('on_fire', (user.stats.streakDays || 0) >= 3);
+      checkUnlock('habit_hero', (user.stats.streakDays || 0) >= 7);
+      checkUnlock('unstoppable', (user.stats.streakDays || 0) >= 14);
+      checkUnlock('high_burn', (user.stats.totalCalories || 0) >= 1000);
+      checkUnlock('titan', (user.stats.totalCalories || 0) >= 10000);
+      checkUnlock('century_club', (user.stats.totalWorkouts || 0) >= 10);
+      checkUnlock('veteran', (user.stats.totalWorkouts || 0) >= 50);
+      checkUnlock('legend', (user.stats.totalWorkouts || 0) >= 100);
+
+      const hour = completedDate.getHours();
+      const dayOfWeek = completedDate.getDay();
+      checkUnlock('early_bird', hour < 8);
+      checkUnlock('night_owl', hour >= 21);
+      checkUnlock('weekend_warrior', dayOfWeek === 0 || dayOfWeek === 6);
+
+      // Create in-app notifications for each newly unlocked badge
+      if (newlyUnlockedBadges.length > 0) {
+        for (const b of newlyUnlockedBadges) {
+          await Notification.create({
+            userId,
+            type: 'badge_unlocked',
+            title: 'New badge unlocked!',
+            message: `You earned ${b.title}: ${b.description}. Keep up the great work!`,
+            timestampText: 'Just now',
+            read: false,
+            section: 'Today',
+            data: { badgeId: b.id },
+          }).catch(() => null);
+        }
+      }
+
       await user.save();
       updatedStats = user.stats;
     }
@@ -128,6 +201,9 @@ export const saveSession = async (req: Request, res: Response): Promise<void> =>
       message: 'Workout session recorded successfully',
       data: session,
       stats: updatedStats,
+      points: user?.points || 0,
+      level: user?.level || 1,
+      newlyUnlockedBadges,
     });
   } catch (error: any) {
     res.status(500).json({
