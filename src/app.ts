@@ -13,6 +13,7 @@ import programRoutes from './routes/program.routes.js';
 import planRoutes from './routes/plan.routes.js';
 import notificationRoutes from './routes/notification.routes.js';
 import achievementRoutes from './routes/achievement.routes.js';
+import supportRoutes from './routes/support.routes.js';
 
 export const createApp = () => {
   const app = express();
@@ -63,6 +64,7 @@ export const createApp = () => {
   app.use('/api/plans', planRoutes);
   app.use('/api/notifications', notificationRoutes);
   app.use('/api/achievements', achievementRoutes);
+  app.use('/api/support', supportRoutes);
 
   // 404 Route
   app.use((req: Request, res: Response) => {

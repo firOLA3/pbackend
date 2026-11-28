@@ -8,6 +8,11 @@ import {
   updateDevices,
   updateNotificationSettings,
   savePushToken,
+  startTrial,
+  changeSubscriptionPlan,
+  cancelSubscription,
+  restorePurchases,
+  exportUserData,
 } from '../controllers/user.controller.js';
 import { authenticateToken } from '../middleware/auth.middleware.js';
 
@@ -34,6 +39,15 @@ router.put('/notification-settings', authenticateToken, updateNotificationSettin
 
 // Push token registration (Phase 2)
 router.post('/push-token', authenticateToken, savePushToken);
+
+// Subscription & billing entitlement (Phase 3)
+router.post('/subscription/start-trial', authenticateToken, startTrial);
+router.post('/subscription/change-plan', authenticateToken, changeSubscriptionPlan);
+router.post('/subscription/cancel', authenticateToken, cancelSubscription);
+router.post('/subscription/restore', authenticateToken, restorePurchases);
+
+// Personal data export (Phase 3)
+router.get('/export', authenticateToken, exportUserData);
 
 export default router;
 

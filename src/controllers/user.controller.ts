@@ -1,34 +1,34 @@
 import { type Response, type NextFunction } from 'express';
-import fs from 'node:fs/promises';
-import path from 'node:path';
-import { User, type IUser } from '../models/user.model.js';
+import { User, type ISubscription, type IUser } from '../models/user.model.js';
+import { Plan } from '../models/plan.model.js';
+import { WorkoutSession } from '../models/session.model.js';
+import { Notification } from '../models/notification.model.js';
+import { SupportTicket } from '../models/support-ticket.model.js';
 import { type AuthenticatedRequest } from '../middleware/auth.middleware.js';
+import { saveBase64ImageFile, removeLocalStaticFile } from '../utils/media.util.js';
 import {
   onboardingStepSchema,
   updateProfileSchema,
   checkUsernameSchema,
   uploadAvatarSchema,
+  startTrialSchema,
+  changePlanSchema,
+  restorePurchasesSchema,
 } from '../validations/user.validation.js';
 
-const AVATARS_DIR = path.join(process.cwd(), 'public', 'avatars');
-const MAX_AVATAR_BYTES = 5 * 1024 * 1024; // 5 MB
-
-const MIME_TO_EXT: Record<string, string> = {
-  'image/jpeg': 'jpg',
-  'image/jpg': 'jpg',
-  'image/png': 'png',
-  'image/webp': 'webp',
-};
-
 export const removeLocalAvatarFile = async (avatarUrl?: string): Promise<void> => {
-  if (!avatarUrl || !avatarUrl.startsWith('/static/avatars/')) return;
-  try {
-    const filename = path.basename(avatarUrl);
-    await fs.unlink(path.join(AVATARS_DIR, filename));
-  } catch {
-    // Ignore missing file errors
-  }
+  await removeLocalStaticFile(avatarUrl, 'avatars');
 };
+
+const normalizeSubscription = (sub?: ISubscription): ISubscription => ({
+  tier: sub?.tier ?? 'free',
+  plan: sub?.plan ?? null,
+  status: sub?.status ?? 'none',
+  trialStartedAt: sub?.trialStartedAt,
+  trialEndsAt: sub?.trialEndsAt,
+  renewsAt: sub?.renewsAt,
+  provider: sub?.provider ?? null,
+});
 
 export const sanitizeUser = (user: IUser) => {
   return {
@@ -48,6 +48,7 @@ export const sanitizeUser = (user: IUser) => {
     unlockedBadges: user.unlockedBadges || [],
     devices: user.devices,
     notificationSettings: user.notificationSettings,
+    subscription: normalizeSubscription(user.subscription),
     role: user.role,
     createdAt: user.createdAt,
     updatedAt: user.updatedAt,
@@ -207,45 +208,15 @@ export const uploadAvatar = async (
     }
 
     const { image, mimeType } = uploadAvatarSchema.parse(req.body);
-
-    let resolvedMime = mimeType || 'image/jpeg';
-    let base64Payload = image.trim();
-
-    const dataUriMatch = base64Payload.match(/^data:(image\/[a-zA-Z0-9+.-]+);base64,(.+)$/s);
-    if (dataUriMatch) {
-      resolvedMime = dataUriMatch[1].toLowerCase();
-      base64Payload = dataUriMatch[2];
-    }
-    if (resolvedMime === 'image/pjpeg') resolvedMime = 'image/jpeg';
-
-    const ext = MIME_TO_EXT[resolvedMime];
-    if (!ext) {
-      res.status(400).json({
-        success: false,
-        message: 'Unsupported image format. Please choose a JPEG, PNG, or WebP photo.',
-      });
-      return;
-    }
-
-    const buffer = Buffer.from(base64Payload, 'base64');
-    if (buffer.length === 0) {
-      res.status(400).json({ success: false, message: 'Uploaded image is empty or invalid.' });
-      return;
-    }
-    if (buffer.length > MAX_AVATAR_BYTES) {
-      res.status(400).json({
-        success: false,
-        message: 'Image exceeds the 5 MB size limit. Please select a smaller photo.',
-      });
-      return;
-    }
-
-    await fs.mkdir(AVATARS_DIR, { recursive: true });
-    const filename = `avatar-${req.user._id.toString()}-${Date.now()}.${ext}`;
-    await fs.writeFile(path.join(AVATARS_DIR, filename), buffer);
+    const saved = await saveBase64ImageFile(
+      image,
+      mimeType,
+      'avatars',
+      req.user._id.toString()
+    );
 
     const previousAvatarUrl = req.user.avatarUrl;
-    req.user.avatarUrl = `/static/avatars/${filename}`;
+    req.user.avatarUrl = saved.url;
     await req.user.save();
     if (previousAvatarUrl && previousAvatarUrl !== req.user.avatarUrl) {
       await removeLocalAvatarFile(previousAvatarUrl);
@@ -430,6 +401,243 @@ export const savePushToken = async (
     res.status(200).json({
       success: true,
       message: 'Push token registered successfully',
+    });
+  } catch (error) {
+    next(error);
+  }
+};
+
+/**
+ * POST /api/users/subscription/start-trial
+ * Starts a 7-day PulseFit Premium preview/sandbox trial and persists entitlement
+ */
+export const startTrial = async (
+  req: AuthenticatedRequest,
+  res: Response,
+  next: NextFunction
+): Promise<void> => {
+  try {
+    if (!req.user) {
+      res.status(401).json({ success: false, message: 'Authentication required' });
+      return;
+    }
+
+    const { plan, provider } = startTrialSchema.parse(req.body);
+    const now = new Date();
+    const trialEndsAt = new Date(now.getTime() + 7 * 24 * 60 * 60 * 1000);
+
+    req.user.subscription = {
+      tier: 'premium',
+      plan,
+      status: 'trialing',
+      trialStartedAt: req.user.subscription?.trialStartedAt || now,
+      trialEndsAt,
+      renewsAt: trialEndsAt,
+      provider: provider || 'sandbox',
+    };
+
+    await req.user.save();
+
+    await Notification.create({
+      userId: req.user._id,
+      type: 'system',
+      title: 'PulseFit Premium trial started',
+      message: `Your 7-day ${plan} Premium trial is active until ${trialEndsAt.toLocaleDateString('en-US', {
+        month: 'short',
+        day: 'numeric',
+        year: 'numeric',
+      })}.`,
+      read: false,
+      timestampText: 'Just now',
+      section: 'Today',
+    });
+
+    res.status(200).json({
+      success: true,
+      message: '7-day Premium trial started',
+      data: sanitizeUser(req.user),
+    });
+  } catch (error) {
+    next(error);
+  }
+};
+
+/**
+ * POST /api/users/subscription/change-plan
+ * Switches an active or trialing subscription between monthly and yearly billing cycles
+ */
+export const changeSubscriptionPlan = async (
+  req: AuthenticatedRequest,
+  res: Response,
+  next: NextFunction
+): Promise<void> => {
+  try {
+    if (!req.user) {
+      res.status(401).json({ success: false, message: 'Authentication required' });
+      return;
+    }
+
+    const { plan } = changePlanSchema.parse(req.body);
+    const sub = req.user.subscription;
+
+    if (!sub || sub.tier !== 'premium' || sub.status === 'none' || sub.status === 'expired') {
+      res.status(400).json({
+        success: false,
+        message: 'Start a trial or active subscription before switching plans.',
+      });
+      return;
+    }
+
+    sub.plan = plan;
+    if (sub.status === 'canceled') {
+      sub.status = sub.trialEndsAt && sub.trialEndsAt.getTime() > Date.now() ? 'trialing' : 'active';
+    }
+    await req.user.save();
+
+    res.status(200).json({
+      success: true,
+      message: `Switched subscription plan to ${plan}.`,
+      data: sanitizeUser(req.user),
+    });
+  } catch (error) {
+    next(error);
+  }
+};
+
+/**
+ * POST /api/users/subscription/cancel
+ * Marks subscription renewal as canceled while retaining remaining trial/period access
+ */
+export const cancelSubscription = async (
+  req: AuthenticatedRequest,
+  res: Response,
+  next: NextFunction
+): Promise<void> => {
+  try {
+    if (!req.user) {
+      res.status(401).json({ success: false, message: 'Authentication required' });
+      return;
+    }
+
+    const sub = req.user.subscription;
+    if (!sub || sub.tier !== 'premium' || sub.status === 'none') {
+      res.status(400).json({
+        success: false,
+        message: 'No active subscription to cancel.',
+      });
+      return;
+    }
+
+    sub.status = 'canceled';
+    await req.user.save();
+
+    res.status(200).json({
+      success: true,
+      message: 'Auto-renewal canceled. Manage store billing in your device account settings.',
+      data: sanitizeUser(req.user),
+    });
+  } catch (error) {
+    next(error);
+  }
+};
+
+/**
+ * POST /api/users/subscription/restore
+ * Revalidates existing entitlement state for Restore purchases actions
+ */
+export const restorePurchases = async (
+  req: AuthenticatedRequest,
+  res: Response,
+  next: NextFunction
+): Promise<void> => {
+  try {
+    if (!req.user) {
+      res.status(401).json({ success: false, message: 'Authentication required' });
+      return;
+    }
+
+    restorePurchasesSchema.parse(req.body || {});
+    const sub = req.user.subscription;
+    const now = Date.now();
+
+    if (!sub || !sub.plan || sub.status === 'none') {
+      res.status(200).json({
+        success: true,
+        restored: false,
+        message: 'No previous PulseFit Premium purchase or active trial was found for this account.',
+        data: sanitizeUser(req.user),
+      });
+      return;
+    }
+
+    const endMs = sub.renewsAt?.getTime() || sub.trialEndsAt?.getTime() || 0;
+    if (endMs > 0 && endMs < now && sub.status !== 'active') {
+      sub.tier = 'free';
+      sub.status = 'expired';
+      await req.user.save();
+
+      res.status(200).json({
+        success: true,
+        restored: false,
+        message: 'Your previous trial or subscription period has expired.',
+        data: sanitizeUser(req.user),
+      });
+      return;
+    }
+
+    sub.tier = 'premium';
+    if (sub.status === 'expired') {
+      sub.status = 'active';
+    }
+    await req.user.save();
+
+    res.status(200).json({
+      success: true,
+      restored: true,
+      message: 'Your PulseFit Premium entitlement is active and synced.',
+      data: sanitizeUser(req.user),
+    });
+  } catch (error) {
+    next(error);
+  }
+};
+
+/**
+ * GET /api/users/export
+ * Aggregates all user-owned PulseFit data as structured JSON for Download my data
+ */
+export const exportUserData = async (
+  req: AuthenticatedRequest,
+  res: Response,
+  next: NextFunction
+): Promise<void> => {
+  try {
+    if (!req.user) {
+      res.status(401).json({ success: false, message: 'Authentication required' });
+      return;
+    }
+
+    const userId = req.user._id;
+    const [plans, workoutSessions, notifications, supportTickets] = await Promise.all([
+      Plan.find({ userId }).sort({ createdAt: -1 }).lean(),
+      WorkoutSession.find({ userId }).sort({ completedAt: -1 }).lean(),
+      Notification.find({ userId }).sort({ createdAt: -1 }).lean(),
+      SupportTicket.find({ userId }).sort({ createdAt: -1 }).lean(),
+    ]);
+
+    res.status(200).json({
+      success: true,
+      data: {
+        exportedAt: new Date().toISOString(),
+        app: 'PulseFit',
+        version: '1.0.0',
+        profile: sanitizeUser(req.user),
+        savedWorkouts: req.user.savedWorkouts || [],
+        plans,
+        workoutSessions,
+        notifications,
+        supportTickets,
+      },
     });
   } catch (error) {
     next(error);

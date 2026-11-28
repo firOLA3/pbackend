@@ -27,32 +27,12 @@ import {
   deleteAccountSchema,
 } from '../validations/auth.validation.js';
 import { type AuthenticatedRequest } from '../middleware/auth.middleware.js';
-import { removeLocalAvatarFile } from './user.controller.js';
-
-// Sanitize user object for API responses
-const sanitizeUser = (user: IUser) => {
-  return {
-    id: user._id,
-    email: user.email,
-    name: user.name,
-    username: user.username,
-    bio: user.bio,
-    avatarUrl: user.avatarUrl,
-    isEmailVerified: user.isEmailVerified,
-    authProviders: user.authProviders.map((p) => p.provider),
-    timezone: user.timezone,
-    onboarding: user.onboarding,
-    stats: user.stats,
-    points: user.points || 0,
-    level: user.level || 1,
-    unlockedBadges: user.unlockedBadges || [],
-    devices: user.devices,
-    notificationSettings: user.notificationSettings,
-    role: user.role,
-    createdAt: user.createdAt,
-    updatedAt: user.updatedAt,
-  };
-};
+import { removeLocalAvatarFile, sanitizeUser } from './user.controller.js';
+import { removeLocalStaticFile } from '../utils/media.util.js';
+import { Plan } from '../models/plan.model.js';
+import { WorkoutSession } from '../models/session.model.js';
+import { Notification } from '../models/notification.model.js';
+import { SupportTicket } from '../models/support-ticket.model.js';
 
 export const signup = async (req: Request, res: Response, next: NextFunction): Promise<void> => {
   try {
@@ -634,21 +614,32 @@ export const deleteAccount = async (req: AuthenticatedRequest, res: Response, ne
 
     const userId = user._id;
 
-    // Phase 1 Cascade deletion:
+    // Cascade deletion across user-owned collections & local uploads:
     await removeLocalAvatarFile(user.avatarUrl);
+    const supportTickets = await SupportTicket.find({ userId }).select('screenshotUrl').lean();
+    await Promise.allSettled(
+      supportTickets
+        .filter((t) => t.screenshotUrl)
+        .map((t) => removeLocalStaticFile(t.screenshotUrl, 'support'))
+    );
+
     // Delete user document
     await User.findByIdAndDelete(userId);
 
-    // Also delete any user plans, workout sessions, or saved items if collections exist
+    // Delete related plans, sessions, notifications, and support tickets
     try {
       const db = user.db;
       await Promise.allSettled([
+        Plan.deleteMany({ userId }),
+        WorkoutSession.deleteMany({ userId }),
+        Notification.deleteMany({ userId }),
+        SupportTicket.deleteMany({ userId }),
         db.collection('userplans').deleteMany({ userId }),
         db.collection('workoutsessions').deleteMany({ userId }),
         db.collection('savedworkouts').deleteMany({ userId }),
       ]);
     } catch {
-      // Collections might not be initialized yet in early Phase 1
+      // Ignore cleanup errors on optional legacy collections
     }
 
     res.status(200).json({

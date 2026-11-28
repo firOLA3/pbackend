@@ -54,6 +54,16 @@ export interface INotificationSettings {
   quietHoursEnd: string;
 }
 
+export interface ISubscription {
+  tier: 'free' | 'premium';
+  plan: 'monthly' | 'yearly' | null;
+  status: 'none' | 'trialing' | 'active' | 'canceled' | 'expired';
+  trialStartedAt?: Date;
+  trialEndsAt?: Date;
+  renewsAt?: Date;
+  provider?: 'apple' | 'google' | 'sandbox' | null;
+}
+
 export interface IUserStats {
   totalWorkouts: number;
   totalCalories: number;
@@ -84,6 +94,7 @@ export interface IUser extends Document {
   devices: IDevicesSettings;
   pushToken?: string;
   notificationSettings: INotificationSettings;
+  subscription: ISubscription;
   role: 'user' | 'admin';
   createdAt: Date;
   updatedAt: Date;
@@ -177,6 +188,23 @@ const NotificationSettingsSchema = new Schema<INotificationSettings>(
   { _id: false }
 );
 
+const SubscriptionSchema = new Schema<ISubscription>(
+  {
+    tier: { type: String, enum: ['free', 'premium'], default: 'free' },
+    plan: { type: String, enum: ['monthly', 'yearly', null], default: null },
+    status: {
+      type: String,
+      enum: ['none', 'trialing', 'active', 'canceled', 'expired'],
+      default: 'none',
+    },
+    trialStartedAt: { type: Date },
+    trialEndsAt: { type: Date },
+    renewsAt: { type: Date },
+    provider: { type: String, enum: ['apple', 'google', 'sandbox', null], default: null },
+  },
+  { _id: false }
+);
+
 const UserSchema = new Schema<IUser>(
   {
     email: {
@@ -214,6 +242,7 @@ const UserSchema = new Schema<IUser>(
     devices: { type: DevicesSettingsSchema, default: () => ({}) },
     pushToken: { type: String },
     notificationSettings: { type: NotificationSettingsSchema, default: () => ({}) },
+    subscription: { type: SubscriptionSchema, default: () => ({}) },
     role: { type: String, enum: ['user', 'admin'], default: 'user' },
   },
   {

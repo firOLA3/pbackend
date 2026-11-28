@@ -56,3 +56,16 @@ export const checkUsernameSchema = z.object({
     .toLowerCase(),
 });
 
+export const startTrialSchema = z.object({
+  plan: z.enum(['monthly', 'yearly']),
+  provider: z.enum(['apple', 'google', 'sandbox']).optional(),
+});
+
+export const changePlanSchema = z.object({
+  plan: z.enum(['monthly', 'yearly']),
+});
+
+export const restorePurchasesSchema = z.object({
+  provider: z.enum(['apple', 'google', 'sandbox']).optional(),
+});
+
