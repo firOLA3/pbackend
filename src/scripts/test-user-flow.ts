@@ -265,11 +265,16 @@ const runIntegrationTest = async () => {
     });
     const avatarData = (await avatarRes.json()) as any;
     const savedAvatarUrl: string | undefined = avatarData?.data?.avatarUrl;
-    if (!avatarRes.ok || !avatarData.success || !savedAvatarUrl?.startsWith('/static/avatars/')) {
+    const isValidAvatarUrl =
+      Boolean(savedAvatarUrl?.startsWith('/static/avatars/')) ||
+      Boolean(savedAvatarUrl?.startsWith('https://res.cloudinary.com/'));
+    if (!avatarRes.ok || !avatarData.success || !isValidAvatarUrl || !savedAvatarUrl) {
       throw new Error(`Avatar upload failed: ${JSON.stringify(avatarData)}`);
     }
 
-    const staticFetchRes = await fetch(`http://localhost:5001${savedAvatarUrl}`);
+    const staticFetchRes = await fetch(
+      savedAvatarUrl.startsWith('http') ? savedAvatarUrl : `http://localhost:5001${savedAvatarUrl}`
+    );
     if (!staticFetchRes.ok) {
       throw new Error(`Uploaded avatar not served at ${savedAvatarUrl}: ${staticFetchRes.status}`);
     }

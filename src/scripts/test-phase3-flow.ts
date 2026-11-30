@@ -105,7 +105,56 @@ const runPhase3IntegrationTest = async () => {
     if (!cancelRes.ok || cancelData.data?.subscription?.status !== 'canceled') {
       throw new Error(`Cancel subscription failed: ${JSON.stringify(cancelData)}`);
     }
-    console.log('   ✅ Trial start, plan switch, restore, and cancellation verified.');
+
+    const rcSyncRes = await fetch(`${baseUrl}/users/subscription/revenuecat-sync`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${accessToken}`,
+      },
+      body: JSON.stringify({
+        productIdentifier: 'pulsefit_yearly_5999',
+        entitlementId: 'premium',
+        plan: 'yearly',
+        store: 'PLAY_STORE',
+        isActive: true,
+        willRenew: true,
+        periodType: 'NORMAL',
+      }),
+    });
+    const rcSyncData = (await rcSyncRes.json()) as any;
+    if (
+      !rcSyncRes.ok ||
+      rcSyncData.data?.subscription?.tier !== 'premium' ||
+      rcSyncData.data?.subscription?.status !== 'active' ||
+      rcSyncData.data?.subscription?.provider !== 'google'
+    ) {
+      throw new Error(`RevenueCat sync failed: ${JSON.stringify(rcSyncData)}`);
+    }
+
+    const rcWebhookRes = await fetch(`${baseUrl}/webhooks/revenuecat`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        event: {
+          type: 'EXPIRATION',
+          app_user_id: userId,
+          product_id: 'pulsefit_yearly_5999',
+          entitlement_ids: ['premium'],
+          store: 'PLAY_STORE',
+        },
+      }),
+    });
+    const rcWebhookData = (await rcWebhookRes.json()) as any;
+    if (!rcWebhookRes.ok || rcWebhookData.received !== 'EXPIRATION') {
+      throw new Error(`RevenueCat webhook failed: ${JSON.stringify(rcWebhookData)}`);
+    }
+
+    const afterExpUser = await User.findById(userId);
+    if (afterExpUser?.subscription?.tier !== 'free' || afterExpUser?.subscription?.status !== 'expired') {
+      throw new Error(`Expected expired subscription after webhook, got: ${JSON.stringify(afterExpUser?.subscription)}`);
+    }
+    console.log('   ✅ Trial, plan switch, restore, cancellation, RevenueCat sync & webhook verified.');
 
     // 2.5 Preferences (Language, Appearance) & Extended Notification Settings + Quiet Hours
     console.log('\n2️⃣.5 Testing Language, Appearance & Notification Quiet Hours...');
@@ -184,11 +233,16 @@ const runPhase3IntegrationTest = async () => {
     });
     const supportData = (await supportRes.json()) as any;
     const screenshotUrl: string | undefined = supportData?.data?.screenshotUrl;
-    if (supportRes.status !== 201 || !screenshotUrl?.startsWith('/static/support/')) {
+    const isValidScreenshotUrl =
+      Boolean(screenshotUrl?.startsWith('/static/support/')) ||
+      Boolean(screenshotUrl?.startsWith('https://res.cloudinary.com/'));
+    if (supportRes.status !== 201 || !isValidScreenshotUrl || !screenshotUrl) {
       throw new Error(`Contact support failed: ${JSON.stringify(supportData)}`);
     }
 
-    const imgCheck = await fetch(`http://localhost:5003${screenshotUrl}`);
+    const imgCheck = await fetch(
+      screenshotUrl.startsWith('http') ? screenshotUrl : `http://localhost:5003${screenshotUrl}`
+    );
     if (!imgCheck.ok) {
       throw new Error(`Uploaded support screenshot not reachable: ${imgCheck.status}`);
     }
@@ -263,7 +317,9 @@ const runPhase3IntegrationTest = async () => {
     const remainingUser = await User.findById(userId);
     const remainingTickets = await SupportTicket.countDocuments({ userId });
     const remainingNotifications = await Notification.countDocuments({ userId });
-    const imgAfterDelete = await fetch(`http://localhost:5003${screenshotUrl}`);
+    const imgAfterDelete = await fetch(
+      screenshotUrl.startsWith('http') ? screenshotUrl : `http://localhost:5003${screenshotUrl}`
+    );
 
     if (
       remainingUser ||

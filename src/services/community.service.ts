@@ -11,6 +11,7 @@ import {
   Post,
 } from '../models/community.model.js';
 import { Challenge, ChallengeParticipant } from '../models/challenge.model.js';
+import { isWithinQuietHours, sendPushToUser } from './push.service.js';
 
 const BLOCKED_TERMS = [
   'kill yourself',
@@ -89,26 +90,6 @@ export const getSafetySetsForUser = async (userId: Types.ObjectId): Promise<User
   };
 };
 
-const isWithinQuietHours = (startHHMM?: string, endHHMM?: string): boolean => {
-  if (!startHHMM || !endHHMM) return false;
-  const parseMinutes = (hhmm: string) => {
-    const [h, m] = hhmm.split(':').map(Number);
-    if (Number.isNaN(h) || Number.isNaN(m)) return null;
-    return h * 60 + m;
-  };
-  const start = parseMinutes(startHHMM);
-  const end = parseMinutes(endHHMM);
-  if (start === null || end === null || start === end) return false;
-
-  const now = new Date();
-  const current = now.getUTCHours() * 60 + now.getUTCMinutes();
-  if (start < end) {
-    return current >= start && current < end;
-  }
-  // Overnight quiet hours (e.g. 22:00 to 06:00)
-  return current >= start || current < end;
-};
-
 export const createGroupedSocialNotification = async (params: {
   recipientId: Types.ObjectId;
   actorId: Types.ObjectId;
@@ -178,6 +159,18 @@ export const createGroupedSocialNotification = async (params: {
       actorNames: nextActors.slice(0, 20),
     };
     await existingUnread.save();
+
+    sendPushToUser({
+      userId: params.recipientId,
+      title: existingUnread.title,
+      body: params.message,
+      category:
+        params.actionKind === 'like' || params.actionKind === 'comment'
+          ? 'likesComments'
+          : 'communityUpdates',
+      channelId: 'community',
+      data: { postId: params.postId, challengeId: params.challengeId },
+    }).catch(() => {});
     return;
   }
 
@@ -190,10 +183,11 @@ export const createGroupedSocialNotification = async (params: {
           ? 'started following you'
           : 'joined your challenge';
 
+  const notifTitle = `${params.actorName} ${singleVerb}`;
   await Notification.create({
     userId: params.recipientId,
     type: params.type,
-    title: `${params.actorName} ${singleVerb}`,
+    title: notifTitle,
     message: params.message,
     read: false,
     timestampText: 'Just now',
@@ -205,6 +199,18 @@ export const createGroupedSocialNotification = async (params: {
       actorNames: [params.actorName],
     },
   });
+
+  sendPushToUser({
+    userId: params.recipientId,
+    title: notifTitle,
+    body: params.message,
+    category:
+      params.actionKind === 'like' || params.actionKind === 'comment'
+        ? 'likesComments'
+        : 'communityUpdates',
+    channelId: 'community',
+    data: { postId: params.postId, challengeId: params.challengeId },
+  }).catch(() => {});
 };
 
 export interface PostDto {

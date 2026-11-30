@@ -168,11 +168,14 @@ const runPhase4IntegrationTest = async () => {
     const postAData = (await postARes.json()) as any;
     const postId: string = postAData?.data?.id;
     const photoUrl: string = postAData?.data?.photoUrl;
+    const validPhotoUrl =
+      Boolean(photoUrl?.startsWith('/static/community/')) ||
+      Boolean(photoUrl?.startsWith('https://res.cloudinary.com/'));
     if (
       postARes.status !== 201 ||
       !postId ||
       postAData.data?.workoutSummary?.workoutTitle !== 'Full Body Burn' ||
-      !photoUrl?.startsWith('/static/community/')
+      !validPhotoUrl
     ) {
       throw new Error(`Post creation failed: ${JSON.stringify(postAData)}`);
     }
@@ -403,7 +406,9 @@ const runPhase4IntegrationTest = async () => {
       if (!delRes.ok) throw new Error(`Account delete failed for ${u.email}`);
     }
 
-    const imgAfterDelete = await fetch(`http://localhost:5004${photoUrl}`);
+    const imgAfterDelete = await fetch(
+      photoUrl.startsWith('http') ? photoUrl : `http://localhost:5004${photoUrl}`
+    );
     const leftoverPosts = await Post.countDocuments({ _id: postId });
     const leftoverBlocks = await Block.countDocuments({ blockerId: userA.id });
     const leftoverEntries = await ChallengeParticipant.countDocuments({ userId: userA.id });

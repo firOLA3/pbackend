@@ -16,6 +16,7 @@ import achievementRoutes from './routes/achievement.routes.js';
 import supportRoutes from './routes/support.routes.js';
 import communityRoutes from './routes/community.routes.js';
 import challengeRoutes from './routes/challenge.routes.js';
+import webhookRoutes from './routes/webhook.routes.js';
 
 export const createApp = () => {
   const app = express();
@@ -69,6 +70,7 @@ export const createApp = () => {
   app.use('/api/support', supportRoutes);
   app.use('/api/community', communityRoutes);
   app.use('/api/challenges', challengeRoutes);
+  app.use('/api/webhooks', webhookRoutes);
 
   // 404 Route
   app.use((req: Request, res: Response) => {

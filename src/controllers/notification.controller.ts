@@ -1,6 +1,7 @@
 import { Request, Response } from 'express';
 import { Notification } from '../models/notification.model.js';
 import { WorkoutSession } from '../models/session.model.js';
+import { sendPushToUser } from '../services/push.service.js';
 
 const SEED_NOTIFICATIONS = [
   {
@@ -215,6 +216,15 @@ export const triggerWeeklySummary = async (req: Request, res: Response) => {
       message: 'Weekly summary generated',
       data: summaryNotification,
     });
+
+    sendPushToUser({
+      userId: user._id,
+      title: 'Your weekly summary is ready',
+      body: message,
+      category: 'weeklySummary',
+      channelId: 'default',
+      data: { screen: 'Notifications' },
+    }).catch(() => {});
   } catch (error: any) {
     res.status(500).json({
       success: false,

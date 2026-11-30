@@ -13,6 +13,7 @@ import {
   changeSubscriptionPlan,
   cancelSubscription,
   restorePurchases,
+  syncRevenueCatSubscription,
   exportUserData,
 } from '../controllers/user.controller.js';
 import { authenticateToken } from '../middleware/auth.middleware.js';
@@ -49,6 +50,7 @@ router.post('/subscription/start-trial', authenticateToken, startTrial);
 router.post('/subscription/change-plan', authenticateToken, changeSubscriptionPlan);
 router.post('/subscription/cancel', authenticateToken, cancelSubscription);
 router.post('/subscription/restore', authenticateToken, restorePurchases);
+router.post('/subscription/revenuecat-sync', authenticateToken, syncRevenueCatSubscription);
 
 // Personal data export (Phase 3)
 router.get('/export', authenticateToken, exportUserData);

@@ -1,8 +1,10 @@
+import mongoose from 'mongoose';
 import { Request, Response } from 'express';
 import { WorkoutSession } from '../models/session.model.js';
 import { User } from '../models/user.model.js';
 import { Notification } from '../models/notification.model.js';
 import { INITIAL_ACHIEVEMENTS } from '../models/achievement.model.js';
+import { sendPushToUser } from '../services/push.service.js';
 
 export const calculateLevel = (points: number): number => {
   if (points >= 3000) return 5;
@@ -189,6 +191,15 @@ export const saveSession = async (req: Request, res: Response): Promise<void> =>
             section: 'Today',
             data: { badgeId: b.id },
           }).catch(() => null);
+
+          sendPushToUser({
+            userId,
+            title: 'New badge unlocked!',
+            body: `You earned ${b.title}: ${b.description}`,
+            category: 'streakAlerts',
+            channelId: 'community',
+            data: { badgeId: b.id, screen: 'Achievements' },
+          }).catch(() => {});
         }
       }
 
@@ -270,7 +281,11 @@ export const getSessionById = async (req: Request, res: Response): Promise<void>
       return;
     }
 
-    const { id } = req.params;
+    const id = Array.isArray(req.params.id) ? req.params.id[0] : req.params.id;
+    if (!id || !mongoose.Types.ObjectId.isValid(id)) {
+      res.status(400).json({ success: false, message: 'Invalid session ID' });
+      return;
+    }
 
     const session = await WorkoutSession.findOne({ _id: id, userId }).lean();
     if (!session) {
@@ -286,6 +301,173 @@ export const getSessionById = async (req: Request, res: Response): Promise<void>
     res.status(500).json({
       success: false,
       message: 'Failed to fetch session detail',
+      error: error.message,
+    });
+  }
+};
+
+/**
+ * PATCH /api/workouts/sessions/:id/notes
+ * Save or update personal post-workout notes on a logged session
+ */
+export const updateSessionNotes = async (req: Request, res: Response): Promise<void> => {
+  try {
+    const authUser = (req as any).user;
+    const userId = authUser?._id || (req as any).tokenPayload?.userId;
+    if (!userId) {
+      res.status(401).json({ success: false, message: 'Authentication required' });
+      return;
+    }
+
+    const id = Array.isArray(req.params.id) ? req.params.id[0] : req.params.id;
+    if (!id || !mongoose.Types.ObjectId.isValid(id)) {
+      res.status(400).json({ success: false, message: 'Invalid session ID' });
+      return;
+    }
+
+    const rawNotes = typeof req.body?.notes === 'string' ? req.body.notes.trim().slice(0, 500) : '';
+
+    const session = await WorkoutSession.findOneAndUpdate(
+      { _id: id, userId },
+      { $set: { notes: rawNotes } },
+      { new: true }
+    ).lean();
+
+    if (!session) {
+      res.status(404).json({ success: false, message: 'Workout session not found' });
+      return;
+    }
+
+    res.status(200).json({
+      success: true,
+      data: session,
+    });
+  } catch (error: any) {
+    res.status(500).json({
+      success: false,
+      message: 'Failed to update session notes',
+      error: error.message,
+    });
+  }
+};
+
+/**
+ * GET /api/workouts/sessions/stats?range=week|month|year
+ * Aggregates workout stats and time buckets for the Progress tab
+ */
+export const getSessionStats = async (req: Request, res: Response): Promise<void> => {
+  try {
+    const authUser = (req as any).user;
+    const userId = authUser?._id || (req as any).tokenPayload?.userId;
+    if (!userId) {
+      res.status(401).json({ success: false, message: 'Authentication required' });
+      return;
+    }
+
+    const rawRange = String(req.query.range || 'week').toLowerCase();
+    const range: 'week' | 'month' | 'year' =
+      rawRange === 'month' || rawRange === 'year' ? rawRange : 'week';
+
+    const now = new Date();
+    const dayMs = 24 * 60 * 60 * 1000;
+
+    let currentStart: Date;
+    let prevStart: Date;
+
+    if (range === 'week') {
+      currentStart = new Date(now.getTime() - 6 * dayMs);
+      currentStart.setHours(0, 0, 0, 0);
+      prevStart = new Date(currentStart.getTime() - 7 * dayMs);
+    } else if (range === 'month') {
+      currentStart = new Date(now.getTime() - 27 * dayMs);
+      currentStart.setHours(0, 0, 0, 0);
+      prevStart = new Date(currentStart.getTime() - 28 * dayMs);
+    } else {
+      currentStart = new Date(now.getFullYear(), now.getMonth() - 11, 1, 0, 0, 0, 0);
+      prevStart = new Date(now.getFullYear(), now.getMonth() - 23, 1, 0, 0, 0, 0);
+    }
+
+    const sessions = await WorkoutSession.find({
+      userId,
+      completedAt: { $gte: prevStart },
+    })
+      .select('completedAt durationSeconds caloriesBurned')
+      .lean();
+
+    const currentSessions = sessions.filter((s) => new Date(s.completedAt) >= currentStart);
+    const prevSessions = sessions.filter(
+      (s) => new Date(s.completedAt) >= prevStart && new Date(s.completedAt) < currentStart
+    );
+
+    const sumMetrics = (list: typeof sessions) =>
+      list.reduce(
+        (acc, s) => ({
+          workouts: acc.workouts + 1,
+          calories: acc.calories + Math.round(s.caloriesBurned || 0),
+          minutes: acc.minutes + Math.max(1, Math.round((s.durationSeconds || 0) / 60)),
+        }),
+        { workouts: 0, calories: 0, minutes: 0 }
+      );
+
+    const totals = sumMetrics(currentSessions);
+    const prevTotals = sumMetrics(prevSessions);
+
+    const deltaPercent =
+      prevTotals.calories > 0
+        ? Math.round(((totals.calories - prevTotals.calories) / prevTotals.calories) * 100)
+        : totals.calories > 0
+          ? 100
+          : 0;
+
+    let buckets: Array<{ label: string; workouts: number; calories: number; minutes: number }> = [];
+
+    if (range === 'week') {
+      buckets = Array.from({ length: 7 }, (_, i) => {
+        const d = new Date(currentStart.getTime() + i * dayMs);
+        const nextD = new Date(d.getTime() + dayMs);
+        const daySlice = currentSessions.filter((s) => {
+          const ts = new Date(s.completedAt);
+          return ts >= d && ts < nextD;
+        });
+        const label = d.toLocaleDateString('en-US', { weekday: 'short' }).slice(0, 2);
+        return { label, ...sumMetrics(daySlice) };
+      });
+    } else if (range === 'month') {
+      buckets = Array.from({ length: 4 }, (_, i) => {
+        const wStart = new Date(currentStart.getTime() + i * 7 * dayMs);
+        const wEnd = new Date(wStart.getTime() + 7 * dayMs);
+        const slice = currentSessions.filter((s) => {
+          const ts = new Date(s.completedAt);
+          return ts >= wStart && ts < wEnd;
+        });
+        return { label: `W${i + 1}`, ...sumMetrics(slice) };
+      });
+    } else {
+      buckets = Array.from({ length: 12 }, (_, i) => {
+        const mStart = new Date(currentStart.getFullYear(), currentStart.getMonth() + i, 1);
+        const mEnd = new Date(currentStart.getFullYear(), currentStart.getMonth() + i + 1, 1);
+        const slice = currentSessions.filter((s) => {
+          const ts = new Date(s.completedAt);
+          return ts >= mStart && ts < mEnd;
+        });
+        const label = mStart.toLocaleDateString('en-US', { month: 'short' }).slice(0, 1);
+        return { label, ...sumMetrics(slice) };
+      });
+    }
+
+    res.status(200).json({
+      success: true,
+      data: {
+        range,
+        totals,
+        deltaPercent,
+        buckets,
+      },
+    });
+  } catch (error: any) {
+    res.status(500).json({
+      success: false,
+      message: 'Failed to aggregate workout stats',
       error: error.message,
     });
   }

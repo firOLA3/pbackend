@@ -90,7 +90,12 @@ export const signup = async (req: Request, res: Response, next: NextFunction): P
     });
 
     await newUser.save();
-    await sendVerificationEmail(validated.email, rawCode);
+    try {
+      await sendVerificationEmail(validated.email, rawCode);
+    } catch (emailErr) {
+      await User.deleteOne({ _id: newUser._id }).catch(() => {});
+      throw emailErr;
+    }
 
     res.status(201).json({
       success: true,

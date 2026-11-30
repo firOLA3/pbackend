@@ -58,7 +58,7 @@ export const checkUsernameSchema = z.object({
 
 export const startTrialSchema = z.object({
   plan: z.enum(['monthly', 'yearly']),
-  provider: z.enum(['apple', 'google', 'sandbox']).optional(),
+  provider: z.enum(['apple', 'google', 'revenuecat', 'sandbox']).optional(),
 });
 
 export const changePlanSchema = z.object({
@@ -66,7 +66,18 @@ export const changePlanSchema = z.object({
 });
 
 export const restorePurchasesSchema = z.object({
-  provider: z.enum(['apple', 'google', 'sandbox']).optional(),
+  provider: z.enum(['apple', 'google', 'revenuecat', 'sandbox']).optional(),
+});
+
+export const syncRevenueCatSchema = z.object({
+  productIdentifier: z.string().trim().max(120).optional(),
+  entitlementId: z.string().trim().max(80).default('premium'),
+  plan: z.enum(['monthly', 'yearly']).optional(),
+  store: z.string().trim().max(40).optional(),
+  isActive: z.boolean(),
+  willRenew: z.boolean().optional(),
+  periodType: z.enum(['TRIAL', 'INTRO', 'NORMAL', 'PROMOTIONAL', 'PREPAID']).optional(),
+  expirationDate: z.string().datetime().nullable().optional(),
 });
 
 export const updateNotificationSettingsSchema = z.object({

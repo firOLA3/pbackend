@@ -72,7 +72,11 @@ export interface ISubscription {
   trialStartedAt?: Date;
   trialEndsAt?: Date;
   renewsAt?: Date;
-  provider?: 'apple' | 'google' | 'sandbox' | null;
+  provider?: 'apple' | 'google' | 'revenuecat' | 'sandbox' | null;
+  productId?: string;
+  entitlementId?: string;
+  store?: string;
+  lastVerifiedAt?: Date;
 }
 
 export interface IUserStats {
@@ -231,7 +235,11 @@ const SubscriptionSchema = new Schema<ISubscription>(
     trialStartedAt: { type: Date },
     trialEndsAt: { type: Date },
     renewsAt: { type: Date },
-    provider: { type: String, enum: ['apple', 'google', 'sandbox', null], default: null },
+    provider: { type: String, enum: ['apple', 'google', 'revenuecat', 'sandbox', null], default: null },
+    productId: { type: String },
+    entitlementId: { type: String },
+    store: { type: String },
+    lastVerifiedAt: { type: Date },
   },
   { _id: false }
 );

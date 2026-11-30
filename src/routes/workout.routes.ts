@@ -10,6 +10,8 @@ import {
   saveSession,
   getSessions,
   getSessionById,
+  updateSessionNotes,
+  getSessionStats,
 } from '../controllers/session.controller.js';
 import { authenticateToken } from '../middleware/auth.middleware.js';
 
@@ -23,10 +25,12 @@ router.get('/saved', authenticateToken as any, getSavedWorkouts);
 router.post('/:slug/save', authenticateToken as any, saveWorkout);
 router.delete('/:slug/save', authenticateToken as any, unsaveWorkout);
 
-// Session routes
+// Session routes (keep /sessions/stats before /sessions/:id)
 router.post('/sessions', authenticateToken as any, saveSession);
 router.get('/sessions', authenticateToken as any, getSessions);
+router.get('/sessions/stats', authenticateToken as any, getSessionStats);
 router.get('/sessions/:id', authenticateToken as any, getSessionById);
+router.patch('/sessions/:id/notes', authenticateToken as any, updateSessionNotes);
 
 // Public route for workout details
 router.get('/:slug', getWorkoutBySlug);

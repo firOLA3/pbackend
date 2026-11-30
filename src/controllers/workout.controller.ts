@@ -5,7 +5,17 @@ import { User } from '../models/user.model.js';
 
 export const getWorkouts = async (req: Request, res: Response) => {
   try {
-    const { category, difficulty, search, featured, page = '1', limit = '20' } = req.query;
+    const {
+      category,
+      difficulty,
+      equipment,
+      minDuration,
+      maxDuration,
+      search,
+      featured,
+      page = '1',
+      limit = '20',
+    } = req.query;
 
     const query: Record<string, any> = {};
 
@@ -23,19 +33,53 @@ export const getWorkouts = async (req: Request, res: Response) => {
       query.difficulty = String(difficulty).toLowerCase();
     }
 
+    if (equipment && equipment !== 'all') {
+      const equipStr = String(equipment).trim().toLowerCase();
+      if (equipStr === 'none' || equipStr === 'bodyweight') {
+        query.$or = [
+          ...(query.$or || []),
+          { equipment: { $size: 0 } },
+          { equipment: { $in: [/bodyweight/i, /none/i, /^mat$/i] } },
+        ];
+      } else {
+        query.equipment = new RegExp(equipStr.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i');
+      }
+    }
+
+    const minDurNum = minDuration !== undefined ? Number(minDuration) : undefined;
+    const maxDurNum = maxDuration !== undefined ? Number(maxDuration) : undefined;
+    if (
+      (minDurNum !== undefined && !Number.isNaN(minDurNum)) ||
+      (maxDurNum !== undefined && !Number.isNaN(maxDurNum))
+    ) {
+      query.durationMinutes = {};
+      if (minDurNum !== undefined && !Number.isNaN(minDurNum)) {
+        query.durationMinutes.$gte = minDurNum;
+      }
+      if (maxDurNum !== undefined && !Number.isNaN(maxDurNum)) {
+        query.durationMinutes.$lte = maxDurNum;
+      }
+    }
+
     if (featured === 'true') {
       query.isFeatured = true;
     }
 
     if (search && typeof search === 'string' && search.trim().length > 0) {
-      const searchRegex = new RegExp(search.trim(), 'i');
-      query.$or = [
+      const searchRegex = new RegExp(search.trim().replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i');
+      const searchConditions = [
         { title: searchRegex },
         { description: searchRegex },
         { tags: searchRegex },
         { primaryMuscles: searchRegex },
         { equipment: searchRegex },
       ];
+      if (query.$or) {
+        query.$and = [{ $or: query.$or }, { $or: searchConditions }];
+        delete query.$or;
+      } else {
+        query.$or = searchConditions;
+      }
     }
 
     const pageNum = Math.max(1, parseInt(String(page), 10) || 1);

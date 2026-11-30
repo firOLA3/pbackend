@@ -22,9 +22,14 @@ import {
   startTrialSchema,
   changePlanSchema,
   restorePurchasesSchema,
+  syncRevenueCatSchema,
   updateNotificationSettingsSchema,
   updatePreferencesSchema,
 } from '../validations/user.validation.js';
+import {
+  applySubscriptionEntitlementUpdate,
+  verifyRevenueCatSubscriber,
+} from '../services/revenuecat.service.js';
 
 export const removeLocalAvatarFile = async (avatarUrl?: string): Promise<void> => {
   await removeLocalStaticFile(avatarUrl, 'avatars');
@@ -650,6 +655,44 @@ export const restorePurchases = async (
       success: true,
       restored: true,
       message: 'Your PulseFit Premium entitlement is active and synced.',
+      data: sanitizeUser(req.user),
+    });
+  } catch (error) {
+    next(error);
+  }
+};
+
+/**
+ * POST /api/users/subscription/revenuecat-sync
+ * Syncs a client-completed RevenueCat purchase/restore with backend entitlements,
+ * verifying server-side via RevenueCat REST API when REVENUECAT_SECRET_API_KEY is configured.
+ */
+export const syncRevenueCatSubscription = async (
+  req: AuthenticatedRequest,
+  res: Response,
+  next: NextFunction
+): Promise<void> => {
+  try {
+    if (!req.user) {
+      res.status(401).json({ success: false, message: 'Authentication required' });
+      return;
+    }
+
+    const parsed = syncRevenueCatSchema.parse(req.body || {});
+    const serverVerified = await verifyRevenueCatSubscriber(
+      req.user._id.toString(),
+      parsed.entitlementId
+    ).catch(() => null);
+
+    const effective = serverVerified || parsed;
+    await applySubscriptionEntitlementUpdate(req.user, effective);
+
+    res.status(200).json({
+      success: true,
+      verifiedByServer: Boolean(serverVerified),
+      message: effective.isActive
+        ? 'Your PulseFit Premium store subscription is active and synced.'
+        : 'Subscription status synced.',
       data: sanitizeUser(req.user),
     });
   } catch (error) {
