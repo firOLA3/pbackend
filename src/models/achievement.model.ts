@@ -144,6 +144,15 @@ export const INITIAL_ACHIEVEMENTS: IAchievementDefinition[] = [
     targetValue: 1,
     sortOrder: 12,
   },
+  {
+    id: 'step_master',
+    title: 'Step Master',
+    description: 'Completed the Step Challenge leaderboard goal',
+    type: 'badge',
+    category: 'workout',
+    targetValue: 10000,
+    sortOrder: 13,
+  },
 
   // 6 Milestones (Figma #2353:1601)
   {

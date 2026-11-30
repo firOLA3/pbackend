@@ -7,6 +7,7 @@ import {
   checkUsername,
   updateDevices,
   updateNotificationSettings,
+  updatePreferences,
   savePushToken,
   startTrial,
   changeSubscriptionPlan,
@@ -34,8 +35,11 @@ router.get('/check-username', checkUsername);
 // Connected devices preferences (Phase 2)
 router.put('/devices', authenticateToken, updateDevices);
 
-// Notification settings & quiet hours (Phase 2)
+// Notification settings & quiet hours (Phase 2 & 3)
 router.put('/notification-settings', authenticateToken, updateNotificationSettings);
+
+// App language & appearance preferences
+router.put('/preferences', authenticateToken, updatePreferences);
 
 // Push token registration (Phase 2)
 router.post('/push-token', authenticateToken, savePushToken);

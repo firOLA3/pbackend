@@ -69,3 +69,25 @@ export const restorePurchasesSchema = z.object({
   provider: z.enum(['apple', 'google', 'sandbox']).optional(),
 });
 
+export const updateNotificationSettingsSchema = z.object({
+  workoutReminders: z.boolean().optional(),
+  streakAlerts: z.boolean().optional(),
+  communityUpdates: z.boolean().optional(),
+  likesComments: z.boolean().optional(),
+  weeklySummary: z.boolean().optional(),
+  tipsNews: z.boolean().optional(),
+  quietHoursStart: z
+    .string()
+    .regex(/^([01]\d|2[0-3]):([0-5]\d)$/, 'quietHoursStart must use HH:MM 24-hour format')
+    .optional(),
+  quietHoursEnd: z
+    .string()
+    .regex(/^([01]\d|2[0-3]):([0-5]\d)$/, 'quietHoursEnd must use HH:MM 24-hour format')
+    .optional(),
+});
+
+export const updatePreferencesSchema = z.object({
+  language: z.enum(['en', 'es', 'fr', 'pt', 'de', 'it']).optional(),
+  appearance: z.enum(['light', 'dark', 'system']).optional(),
+});
+

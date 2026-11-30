@@ -1,9 +1,17 @@
 import { type Response, type NextFunction } from 'express';
-import { User, type ISubscription, type IUser } from '../models/user.model.js';
+import {
+  User,
+  type INotificationSettings,
+  type ISubscription,
+  type IUser,
+  type IUserPreferences,
+} from '../models/user.model.js';
 import { Plan } from '../models/plan.model.js';
 import { WorkoutSession } from '../models/session.model.js';
 import { Notification } from '../models/notification.model.js';
 import { SupportTicket } from '../models/support-ticket.model.js';
+import { Comment, Post } from '../models/community.model.js';
+import { ChallengeParticipant } from '../models/challenge.model.js';
 import { type AuthenticatedRequest } from '../middleware/auth.middleware.js';
 import { saveBase64ImageFile, removeLocalStaticFile } from '../utils/media.util.js';
 import {
@@ -14,11 +22,31 @@ import {
   startTrialSchema,
   changePlanSchema,
   restorePurchasesSchema,
+  updateNotificationSettingsSchema,
+  updatePreferencesSchema,
 } from '../validations/user.validation.js';
 
 export const removeLocalAvatarFile = async (avatarUrl?: string): Promise<void> => {
   await removeLocalStaticFile(avatarUrl, 'avatars');
 };
+
+const normalizeNotificationSettings = (
+  settings?: Partial<INotificationSettings>
+): INotificationSettings => ({
+  workoutReminders: settings?.workoutReminders ?? true,
+  streakAlerts: settings?.streakAlerts ?? true,
+  communityUpdates: settings?.communityUpdates ?? false,
+  likesComments: settings?.likesComments ?? true,
+  weeklySummary: settings?.weeklySummary ?? true,
+  tipsNews: settings?.tipsNews ?? false,
+  quietHoursStart: settings?.quietHoursStart ?? '22:00',
+  quietHoursEnd: settings?.quietHoursEnd ?? '06:00',
+});
+
+const normalizePreferences = (prefs?: Partial<IUserPreferences>): IUserPreferences => ({
+  language: prefs?.language ?? 'en',
+  appearance: prefs?.appearance ?? 'light',
+});
 
 const normalizeSubscription = (sub?: ISubscription): ISubscription => ({
   tier: sub?.tier ?? 'free',
@@ -47,7 +75,8 @@ export const sanitizeUser = (user: IUser) => {
     level: user.level || 1,
     unlockedBadges: user.unlockedBadges || [],
     devices: user.devices,
-    notificationSettings: user.notificationSettings,
+    notificationSettings: normalizeNotificationSettings(user.notificationSettings),
+    preferences: normalizePreferences(user.preferences),
     subscription: normalizeSubscription(user.subscription),
     role: user.role,
     createdAt: user.createdAt,
@@ -338,29 +367,19 @@ export const updateNotificationSettings = async (
     }
 
     const user = req.user;
-    if (!user.notificationSettings) {
-      user.notificationSettings = {
-        workoutReminders: true,
-        streakAlerts: true,
-        communityUpdates: false,
-        quietHoursStart: '22:00',
-        quietHoursEnd: '06:00',
-      };
-    }
+    const current = normalizeNotificationSettings(user.notificationSettings);
+    const validated = updateNotificationSettingsSchema.parse(req.body);
 
-    const {
-      workoutReminders,
-      streakAlerts,
-      communityUpdates,
-      quietHoursStart,
-      quietHoursEnd,
-    } = req.body;
-
-    if (workoutReminders !== undefined) user.notificationSettings.workoutReminders = Boolean(workoutReminders);
-    if (streakAlerts !== undefined) user.notificationSettings.streakAlerts = Boolean(streakAlerts);
-    if (communityUpdates !== undefined) user.notificationSettings.communityUpdates = Boolean(communityUpdates);
-    if (quietHoursStart !== undefined) user.notificationSettings.quietHoursStart = quietHoursStart;
-    if (quietHoursEnd !== undefined) user.notificationSettings.quietHoursEnd = quietHoursEnd;
+    user.notificationSettings = {
+      workoutReminders: validated.workoutReminders ?? current.workoutReminders,
+      streakAlerts: validated.streakAlerts ?? current.streakAlerts,
+      communityUpdates: validated.communityUpdates ?? current.communityUpdates,
+      likesComments: validated.likesComments ?? current.likesComments,
+      weeklySummary: validated.weeklySummary ?? current.weeklySummary,
+      tipsNews: validated.tipsNews ?? current.tipsNews,
+      quietHoursStart: validated.quietHoursStart ?? current.quietHoursStart,
+      quietHoursEnd: validated.quietHoursEnd ?? current.quietHoursEnd,
+    };
 
     await user.save();
 
@@ -368,6 +387,42 @@ export const updateNotificationSettings = async (
       success: true,
       message: 'Notification settings updated',
       data: user.notificationSettings,
+    });
+  } catch (error) {
+    next(error);
+  }
+};
+
+/**
+ * PUT /api/users/preferences
+ * Updates language and appearance (light, dark, system)
+ */
+export const updatePreferences = async (
+  req: AuthenticatedRequest,
+  res: Response,
+  next: NextFunction
+): Promise<void> => {
+  try {
+    if (!req.user) {
+      res.status(401).json({ success: false, message: 'Authentication required' });
+      return;
+    }
+
+    const user = req.user;
+    const current = normalizePreferences(user.preferences);
+    const validated = updatePreferencesSchema.parse(req.body);
+
+    user.preferences = {
+      language: validated.language ?? current.language,
+      appearance: validated.appearance ?? current.appearance,
+    };
+
+    await user.save();
+
+    res.status(200).json({
+      success: true,
+      message: 'Preferences updated',
+      data: sanitizeUser(user),
     });
   } catch (error) {
     next(error);
@@ -618,12 +673,16 @@ export const exportUserData = async (
     }
 
     const userId = req.user._id;
-    const [plans, workoutSessions, notifications, supportTickets] = await Promise.all([
-      Plan.find({ userId }).sort({ createdAt: -1 }).lean(),
-      WorkoutSession.find({ userId }).sort({ completedAt: -1 }).lean(),
-      Notification.find({ userId }).sort({ createdAt: -1 }).lean(),
-      SupportTicket.find({ userId }).sort({ createdAt: -1 }).lean(),
-    ]);
+    const [plans, workoutSessions, notifications, supportTickets, posts, comments, challengeParticipations] =
+      await Promise.all([
+        Plan.find({ userId }).sort({ createdAt: -1 }).lean(),
+        WorkoutSession.find({ userId }).sort({ completedAt: -1 }).lean(),
+        Notification.find({ userId }).sort({ createdAt: -1 }).lean(),
+        SupportTicket.find({ userId }).sort({ createdAt: -1 }).lean(),
+        Post.find({ authorId: userId }).sort({ createdAt: -1 }).lean(),
+        Comment.find({ authorId: userId }).sort({ createdAt: -1 }).lean(),
+        ChallengeParticipant.find({ userId }).sort({ joinedAt: -1 }).lean(),
+      ]);
 
     res.status(200).json({
       success: true,
@@ -637,6 +696,9 @@ export const exportUserData = async (
         workoutSessions,
         notifications,
         supportTickets,
+        posts,
+        comments,
+        challengeParticipations,
       },
     });
   } catch (error) {

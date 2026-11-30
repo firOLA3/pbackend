@@ -23,7 +23,7 @@ export interface SaveImageResult {
 export const saveBase64ImageFile = async (
   rawImage: string,
   mimeTypeInput: string | undefined,
-  folder: 'avatars' | 'support',
+  folder: 'avatars' | 'support' | 'community',
   ownerId = 'anon'
 ): Promise<SaveImageResult> => {
   let mimeType = (mimeTypeInput || '').toLowerCase().trim();
@@ -65,7 +65,7 @@ export const saveBase64ImageFile = async (
   const targetDir = path.join(process.cwd(), 'public', folder);
   await fs.mkdir(targetDir, { recursive: true });
 
-  const prefix = folder === 'avatars' ? 'avatar' : 'support';
+  const prefix = folder === 'avatars' ? 'avatar' : folder === 'support' ? 'support' : 'post';
   const filename = `${prefix}_${ownerId}_${Date.now()}_${Math.random().toString(36).slice(2, 8)}.${ext}`;
   await fs.writeFile(path.join(targetDir, filename), buffer);
 
@@ -80,7 +80,7 @@ export const saveBase64ImageFile = async (
  */
 export const removeLocalStaticFile = async (
   staticUrl: string | undefined,
-  folder: 'avatars' | 'support'
+  folder: 'avatars' | 'support' | 'community'
 ): Promise<void> => {
   const prefix = `/static/${folder}/`;
   if (!staticUrl || !staticUrl.startsWith(prefix)) return;

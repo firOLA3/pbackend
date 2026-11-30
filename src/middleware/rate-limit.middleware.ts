@@ -36,3 +36,15 @@ export const passwordResetLimiter = rateLimit({
   },
 });
 
+// Community write spam prevention: max 40 posts, comments, follows, or reports per 15 min
+export const communityActionLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  max: 40,
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: {
+    success: false,
+    message: 'You are performing actions too quickly. Please wait a moment and try again.',
+  },
+});
+

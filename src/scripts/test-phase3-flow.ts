@@ -107,6 +107,63 @@ const runPhase3IntegrationTest = async () => {
     }
     console.log('   ✅ Trial start, plan switch, restore, and cancellation verified.');
 
+    // 2.5 Preferences (Language, Appearance) & Extended Notification Settings + Quiet Hours
+    console.log('\n2️⃣.5 Testing Language, Appearance & Notification Quiet Hours...');
+    const prefRes = await fetch(`${baseUrl}/users/preferences`, {
+      method: 'PUT',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${accessToken}`,
+      },
+      body: JSON.stringify({ language: 'es', appearance: 'dark' }),
+    });
+    const prefData = (await prefRes.json()) as any;
+    if (
+      !prefRes.ok ||
+      prefData.data?.preferences?.language !== 'es' ||
+      prefData.data?.preferences?.appearance !== 'dark'
+    ) {
+      throw new Error(`Preferences update failed: ${JSON.stringify(prefData)}`);
+    }
+
+    const badNotifRes = await fetch(`${baseUrl}/users/notification-settings`, {
+      method: 'PUT',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${accessToken}`,
+      },
+      body: JSON.stringify({ quietHoursStart: 'not-a-time' }),
+    });
+    if (badNotifRes.status !== 400) {
+      throw new Error(`Expected 400 for invalid quietHoursStart, got ${badNotifRes.status}`);
+    }
+
+    const notifRes = await fetch(`${baseUrl}/users/notification-settings`, {
+      method: 'PUT',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${accessToken}`,
+      },
+      body: JSON.stringify({
+        likesComments: false,
+        weeklySummary: false,
+        tipsNews: true,
+        quietHoursStart: '23:00',
+        quietHoursEnd: '07:00',
+      }),
+    });
+    const notifData = (await notifRes.json()) as any;
+    if (
+      !notifRes.ok ||
+      notifData.data?.likesComments !== false ||
+      notifData.data?.tipsNews !== true ||
+      notifData.data?.quietHoursStart !== '23:00' ||
+      notifData.data?.quietHoursEnd !== '07:00'
+    ) {
+      throw new Error(`Notification settings update failed: ${JSON.stringify(notifData)}`);
+    }
+    console.log('   ✅ Preferences & extended notification quiet hours verified.');
+
     // 3. Contact Support with optional screenshot upload
     console.log('\n3️⃣ Testing Contact Support (POST /api/support/contact) with screenshot...');
     const tinyPngBase64 =

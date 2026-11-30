@@ -33,6 +33,17 @@ import { Plan } from '../models/plan.model.js';
 import { WorkoutSession } from '../models/session.model.js';
 import { Notification } from '../models/notification.model.js';
 import { SupportTicket } from '../models/support-ticket.model.js';
+import {
+  Block,
+  Comment,
+  Follow,
+  HiddenPost,
+  Like,
+  Mute,
+  Post,
+  Report,
+} from '../models/community.model.js';
+import { Challenge, ChallengeParticipant } from '../models/challenge.model.js';
 
 export const signup = async (req: Request, res: Response, next: NextFunction): Promise<void> => {
   try {
@@ -616,17 +627,27 @@ export const deleteAccount = async (req: AuthenticatedRequest, res: Response, ne
 
     // Cascade deletion across user-owned collections & local uploads:
     await removeLocalAvatarFile(user.avatarUrl);
-    const supportTickets = await SupportTicket.find({ userId }).select('screenshotUrl').lean();
-    await Promise.allSettled(
-      supportTickets
+    const [supportTickets, userPosts, participatedChallenges] = await Promise.all([
+      SupportTicket.find({ userId }).select('screenshotUrl').lean(),
+      Post.find({ authorId: userId }).select('_id photoUrl').lean(),
+      ChallengeParticipant.find({ userId }).select('challengeId').lean(),
+    ]);
+
+    await Promise.allSettled([
+      ...supportTickets
         .filter((t) => t.screenshotUrl)
-        .map((t) => removeLocalStaticFile(t.screenshotUrl, 'support'))
-    );
+        .map((t) => removeLocalStaticFile(t.screenshotUrl, 'support')),
+      ...userPosts
+        .filter((p) => p.photoUrl)
+        .map((p) => removeLocalStaticFile(p.photoUrl, 'community')),
+    ]);
+
+    const userPostIds = userPosts.map((p) => p._id);
 
     // Delete user document
     await User.findByIdAndDelete(userId);
 
-    // Delete related plans, sessions, notifications, and support tickets
+    // Delete related plans, sessions, notifications, support tickets, and community data
     try {
       const db = user.db;
       await Promise.allSettled([
@@ -634,10 +655,31 @@ export const deleteAccount = async (req: AuthenticatedRequest, res: Response, ne
         WorkoutSession.deleteMany({ userId }),
         Notification.deleteMany({ userId }),
         SupportTicket.deleteMany({ userId }),
+        Post.deleteMany({ authorId: userId }),
+        Comment.deleteMany({ $or: [{ authorId: userId }, { postId: { $in: userPostIds } }] }),
+        Like.deleteMany({ $or: [{ userId }, { targetType: 'post', targetId: { $in: userPostIds } }] }),
+        Follow.deleteMany({ $or: [{ followerId: userId }, { followingId: userId }] }),
+        Block.deleteMany({ $or: [{ blockerId: userId }, { blockedId: userId }] }),
+        Mute.deleteMany({ $or: [{ muterId: userId }, { mutedId: userId }] }),
+        HiddenPost.deleteMany({ $or: [{ userId }, { postId: { $in: userPostIds } }] }),
+        Report.deleteMany({ reporterId: userId }),
+        ChallengeParticipant.deleteMany({ userId }),
         db.collection('userplans').deleteMany({ userId }),
         db.collection('workoutsessions').deleteMany({ userId }),
         db.collection('savedworkouts').deleteMany({ userId }),
       ]);
+
+      // Refresh participant counts for any challenges the deleted user had joined
+      if (participatedChallenges.length > 0) {
+        await Promise.allSettled(
+          participatedChallenges.map(async (cp) => {
+            const count = await ChallengeParticipant.countDocuments({
+              challengeId: cp.challengeId,
+            });
+            await Challenge.findByIdAndUpdate(cp.challengeId, { participantCount: count });
+          })
+        );
+      }
     } catch {
       // Ignore cleanup errors on optional legacy collections
     }

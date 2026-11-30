@@ -50,8 +50,19 @@ export interface INotificationSettings {
   workoutReminders: boolean;
   streakAlerts: boolean;
   communityUpdates: boolean;
+  likesComments: boolean;
+  weeklySummary: boolean;
+  tipsNews: boolean;
   quietHoursStart: string;
   quietHoursEnd: string;
+}
+
+export type SupportedLanguage = 'en' | 'es' | 'fr' | 'pt' | 'de' | 'it';
+export type AppearanceMode = 'light' | 'dark' | 'system';
+
+export interface IUserPreferences {
+  language: SupportedLanguage;
+  appearance: AppearanceMode;
 }
 
 export interface ISubscription {
@@ -94,6 +105,7 @@ export interface IUser extends Document {
   devices: IDevicesSettings;
   pushToken?: string;
   notificationSettings: INotificationSettings;
+  preferences: IUserPreferences;
   subscription: ISubscription;
   role: 'user' | 'admin';
   createdAt: Date;
@@ -182,8 +194,27 @@ const NotificationSettingsSchema = new Schema<INotificationSettings>(
     workoutReminders: { type: Boolean, default: true },
     streakAlerts: { type: Boolean, default: true },
     communityUpdates: { type: Boolean, default: false },
+    likesComments: { type: Boolean, default: true },
+    weeklySummary: { type: Boolean, default: true },
+    tipsNews: { type: Boolean, default: false },
     quietHoursStart: { type: String, default: '22:00' },
     quietHoursEnd: { type: String, default: '06:00' },
+  },
+  { _id: false }
+);
+
+const PreferencesSchema = new Schema<IUserPreferences>(
+  {
+    language: {
+      type: String,
+      enum: ['en', 'es', 'fr', 'pt', 'de', 'it'],
+      default: 'en',
+    },
+    appearance: {
+      type: String,
+      enum: ['light', 'dark', 'system'],
+      default: 'light',
+    },
   },
   { _id: false }
 );
@@ -242,6 +273,7 @@ const UserSchema = new Schema<IUser>(
     devices: { type: DevicesSettingsSchema, default: () => ({}) },
     pushToken: { type: String },
     notificationSettings: { type: NotificationSettingsSchema, default: () => ({}) },
+    preferences: { type: PreferencesSchema, default: () => ({}) },
     subscription: { type: SubscriptionSchema, default: () => ({}) },
     role: { type: String, enum: ['user', 'admin'], default: 'user' },
   },
