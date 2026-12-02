@@ -44,10 +44,14 @@ export const generateUserPlan = async (req: Request, res: Response) => {
       { upsert: true, new: true, setDefaultsOnInsert: true }
     );
 
+    const includeToday = req.query.includeTodayWorkout === 'true';
+    const todayWorkout = includeToday ? await resolveTodayWorkoutForPlan(plan) : undefined;
+
     res.status(200).json({
       success: true,
       message: 'Plan generated successfully',
       data: plan,
+      ...(todayWorkout !== undefined ? { todayWorkout } : {}),
     });
   } catch (error: any) {
     res.status(500).json({
@@ -58,6 +62,34 @@ export const generateUserPlan = async (req: Request, res: Response) => {
   }
 };
 
+const DAYS_OF_WEEK = [
+  'sunday',
+  'monday',
+  'tuesday',
+  'wednesday',
+  'thursday',
+  'friday',
+  'saturday',
+] as const;
+
+const resolveTodayWorkoutForPlan = async (plan: any) => {
+  const schedule: Array<{ dayOfWeek?: string; isRestDay?: boolean; workoutSlug?: string }> =
+    Array.isArray(plan?.schedule) ? plan.schedule : [];
+  const todayKey = DAYS_OF_WEEK[new Date().getDay()];
+  const todayEntry = schedule.find((s) => s.dayOfWeek === todayKey);
+  const chosenDay =
+    todayEntry && !todayEntry.isRestDay && todayEntry.workoutSlug
+      ? todayEntry
+      : schedule.find((s) => !s.isRestDay && s.workoutSlug);
+
+  if (chosenDay?.workoutSlug) {
+    const workout = await Workout.findOne({ slug: chosenDay.workoutSlug }).lean();
+    if (workout) return workout;
+  }
+
+  return Workout.findOne({ isFeatured: true }).lean();
+};
+
 export const getMyPlan = async (req: Request, res: Response) => {
   try {
     const user = (req as any).user;
@@ -65,16 +97,20 @@ export const getMyPlan = async (req: Request, res: Response) => {
       return res.status(401).json({ success: false, message: 'Authentication required' });
     }
 
-    let plan = await Plan.findOne({ userId: user._id }).lean();
+    const plan = await Plan.findOne({ userId: user._id }).lean();
 
     // If user doesn't have a plan yet, generate one automatically
     if (!plan) {
       return generateUserPlan(req, res);
     }
 
+    const includeToday = req.query.includeTodayWorkout === 'true';
+    const todayWorkout = includeToday ? await resolveTodayWorkoutForPlan(plan) : undefined;
+
     res.status(200).json({
       success: true,
       data: plan,
+      ...(todayWorkout !== undefined ? { todayWorkout } : {}),
     });
   } catch (error: any) {
     res.status(500).json({

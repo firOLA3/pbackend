@@ -1,4 +1,5 @@
 import express, { type Request, type Response, type NextFunction } from 'express';
+import compression from 'compression';
 import cors from 'cors';
 import helmet from 'helmet';
 import morgan from 'morgan';
@@ -47,6 +48,7 @@ export const createApp = () => {
 
   // Security & utility middleware
   app.use(helmet({ crossOriginResourcePolicy: false }));
+  app.use(compression());
   app.use(
     cors({
       origin: (origin, callback) => {
@@ -62,8 +64,14 @@ export const createApp = () => {
   app.use(express.json({ limit: '10mb' }));
   app.use(express.urlencoded({ extended: true, limit: '10mb' }));
 
-  // Serve static assets (exercise illustrations, animations, videos)
-  app.use('/static', express.static(path.join(process.cwd(), 'public')));
+  // Serve static assets (exercise illustrations, animations, videos) with HTTP caching
+  app.use(
+    '/static',
+    express.static(path.join(process.cwd(), 'public'), {
+      maxAge: ENV.NODE_ENV === 'production' ? '7d' : '1d',
+      etag: true,
+    })
+  );
 
   if (ENV.NODE_ENV !== 'test') {
     app.use(morgan('dev'));
