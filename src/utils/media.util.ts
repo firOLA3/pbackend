@@ -24,13 +24,14 @@ export interface SaveImageResult {
   byteLength: number;
 }
 
+export const hasSignedCloudinaryConfig = (): boolean =>
+  Boolean(ENV.CLOUDINARY_CLOUD_NAME && ENV.CLOUDINARY_API_KEY && ENV.CLOUDINARY_API_SECRET);
+
+export const hasUnsignedCloudinaryConfig = (): boolean =>
+  Boolean(ENV.CLOUDINARY_CLOUD_NAME && ENV.CLOUDINARY_UPLOAD_PRESET);
+
 export const isCloudinaryConfigured = (): boolean =>
-  Boolean(
-    ENV.CLOUDINARY_CLOUD_NAME &&
-      ENV.CLOUDINARY_API_KEY &&
-      ENV.CLOUDINARY_API_SECRET &&
-      ENV.NODE_ENV !== 'test'
-  );
+  ENV.NODE_ENV !== 'test' && (hasSignedCloudinaryConfig() || hasUnsignedCloudinaryConfig());
 
 const signCloudinaryParams = (params: Record<string, string | number>): string => {
   const sortedQuery = Object.keys(params)
@@ -43,27 +44,7 @@ const signCloudinaryParams = (params: Record<string, string | number>): string =
     .digest('hex');
 };
 
-const uploadToCloudinary = async (params: {
-  dataUri: string;
-  folder: 'avatars' | 'support' | 'community';
-  publicId: string;
-}): Promise<string> => {
-  const timestamp = Math.floor(Date.now() / 1000);
-  const cloudFolder = `pulsefit/${params.folder}`;
-  const signature = signCloudinaryParams({
-    folder: cloudFolder,
-    public_id: params.publicId,
-    timestamp,
-  });
-
-  const form = new FormData();
-  form.append('file', params.dataUri);
-  form.append('api_key', ENV.CLOUDINARY_API_KEY);
-  form.append('folder', cloudFolder);
-  form.append('public_id', params.publicId);
-  form.append('timestamp', String(timestamp));
-  form.append('signature', signature);
-
+const postCloudinaryUpload = async (form: FormData): Promise<string> => {
   const response = await fetch(
     `https://api.cloudinary.com/v1_1/${encodeURIComponent(ENV.CLOUDINARY_CLOUD_NAME)}/image/upload`,
     {
@@ -79,12 +60,62 @@ const uploadToCloudinary = async (params: {
   } | null;
 
   if (!response.ok || !body?.secure_url) {
-    throw new Error(
+    const err = new Error(
       body?.error?.message || `Cloudinary upload failed with HTTP ${response.status}`
     );
+    (err as any).statusCode = response.status === 403 ? 502 : response.status;
+    (err as any).cloudinaryStatus = response.status;
+    throw err;
   }
 
   return body.secure_url;
+};
+
+const uploadToCloudinary = async (params: {
+  dataUri: string;
+  folder: 'avatars' | 'support' | 'community';
+  publicId: string;
+}): Promise<string> => {
+  const cloudFolder = `pulsefit/${params.folder}`;
+
+  if (hasSignedCloudinaryConfig()) {
+    const timestamp = Math.floor(Date.now() / 1000);
+    const signature = signCloudinaryParams({
+      folder: cloudFolder,
+      public_id: params.publicId,
+      timestamp,
+    });
+
+    const signedForm = new FormData();
+    signedForm.append('file', params.dataUri);
+    signedForm.append('api_key', ENV.CLOUDINARY_API_KEY);
+    signedForm.append('folder', cloudFolder);
+    signedForm.append('public_id', params.publicId);
+    signedForm.append('timestamp', String(timestamp));
+    signedForm.append('signature', signature);
+
+    try {
+      return await postCloudinaryUpload(signedForm);
+    } catch (err: any) {
+      if (!hasUnsignedCloudinaryConfig()) {
+        throw err;
+      }
+      console.warn(
+        `⚠️ Signed Cloudinary upload failed (${err?.message || 'error'}); retrying with upload preset...`
+      );
+    }
+  }
+
+  if (hasUnsignedCloudinaryConfig()) {
+    const unsignedForm = new FormData();
+    unsignedForm.append('file', params.dataUri);
+    unsignedForm.append('upload_preset', ENV.CLOUDINARY_UPLOAD_PRESET);
+    unsignedForm.append('folder', cloudFolder);
+    unsignedForm.append('public_id', params.publicId);
+    return await postCloudinaryUpload(unsignedForm);
+  }
+
+  throw new Error('Cloudinary is not configured.');
 };
 
 const destroyFromCloudinary = async (
@@ -178,15 +209,24 @@ export const saveBase64ImageFile = async (
 
   if (isCloudinaryConfigured()) {
     const canonicalMime = EXT_TO_MIME[ext] || 'image/jpeg';
-    const secureUrl = await uploadToCloudinary({
-      dataUri: `data:${canonicalMime};base64,${normalizedBase64}`,
-      folder,
-      publicId: baseFilename,
-    });
-    return {
-      url: secureUrl,
-      byteLength: buffer.length,
-    };
+    try {
+      const secureUrl = await uploadToCloudinary({
+        dataUri: `data:${canonicalMime};base64,${normalizedBase64}`,
+        folder,
+        publicId: baseFilename,
+      });
+      return {
+        url: secureUrl,
+        byteLength: buffer.length,
+      };
+    } catch (err: any) {
+      if (ENV.NODE_ENV === 'production') {
+        throw err;
+      }
+      console.warn(
+        `⚠️ Cloudinary upload failed (${err?.message || 'unknown error'}); falling back to local static storage for development.`
+      );
+    }
   }
 
   const targetDir = path.join(process.cwd(), 'public', folder);

@@ -32,3 +32,12 @@ export const submitFeedbackSchema = z.object({
     })
     .optional(),
 });
+
+export const clientErrorSchema = z.object({
+  message: z.string().trim().min(1, 'message is required').max(600),
+  stack: z.string().max(2500).optional(),
+  screen: z.string().trim().max(80).optional(),
+  platform: z.string().trim().max(30).optional(),
+  appVersion: z.string().trim().max(30).optional(),
+  isFatal: z.boolean().optional(),
+});

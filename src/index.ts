@@ -1,8 +1,10 @@
+import mongoose from 'mongoose';
 import { createApp } from './app.js';
 import { connectDB } from './config/db.js';
-import { ENV } from './config/env.js';
+import { ENV, requireProductionEnv } from './config/env.js';
 
 const startServer = async () => {
+  requireProductionEnv();
   await connectDB();
 
   const app = createApp();
@@ -14,14 +16,28 @@ const startServer = async () => {
 
   const shutdown = async (signal: string) => {
     console.log(`\n🛑 Received ${signal}. Shutting down gracefully...`);
-    server.close(() => {
-      console.log('HTTP server closed.');
+    const forceTimer = setTimeout(() => {
+      console.error('Forced shutdown after timeout.');
+      process.exit(1);
+    }, 10000);
+    forceTimer.unref();
+
+    server.close(async () => {
+      try {
+        await mongoose.disconnect();
+      } catch (err) {
+        console.error('Error disconnecting MongoDB during shutdown:', err);
+      }
+      console.log('HTTP server and database closed.');
       process.exit(0);
     });
   };
 
   process.on('SIGINT', () => shutdown('SIGINT'));
   process.on('SIGTERM', () => shutdown('SIGTERM'));
+  process.on('unhandledRejection', (reason) => {
+    console.error('Unhandled Promise Rejection:', reason);
+  });
 };
 
 startServer().catch((err) => {

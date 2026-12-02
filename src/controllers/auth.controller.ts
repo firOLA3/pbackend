@@ -58,16 +58,11 @@ export const signup = async (req: Request, res: Response, next: NextFunction): P
         });
         return;
       }
-      // If user signed up previously via Google/Apple, add password credentials
-      const passwordHash = await bcrypt.hash(validated.password, 12);
-      existingUser.passwordHash = passwordHash;
-      if (!existingUser.authProviders.some((p) => p.provider === 'email')) {
-        existingUser.authProviders.push({ provider: 'email' });
-      }
-      await existingUser.save();
-      res.status(200).json({
-        success: true,
-        message: 'Password linked to your existing account. Please sign in.',
+      // Do not silently attach a password to an existing OAuth account without verifying identity.
+      res.status(409).json({
+        success: false,
+        message:
+          'An account with this email already exists via Google or Apple. Please sign in with that provider or reset your password via email.',
       });
       return;
     }

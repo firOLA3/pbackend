@@ -1,8 +1,10 @@
 import { type Response, type NextFunction } from 'express';
 import { SupportTicket } from '../models/support-ticket.model.js';
+import { ClientErrorLog } from '../models/client-error.model.js';
 import { type AuthenticatedRequest } from '../middleware/auth.middleware.js';
 import { saveBase64ImageFile } from '../utils/media.util.js';
 import {
+  clientErrorSchema,
   contactSupportSchema,
   submitFeedbackSchema,
 } from '../validations/support.validation.js';
@@ -141,6 +143,33 @@ export const listMyTickets = async (
       success: true,
       data: tickets,
     });
+  } catch (error) {
+    next(error);
+  }
+};
+
+/**
+ * POST /api/support/client-errors
+ * Persists anonymized client crash/error reports with a 30-day TTL index
+ */
+export const logClientError = async (
+  req: AuthenticatedRequest,
+  res: Response,
+  next: NextFunction
+): Promise<void> => {
+  try {
+    const validated = clientErrorSchema.parse(req.body);
+    await ClientErrorLog.create({
+      userId: req.user?._id,
+      message: validated.message,
+      stack: validated.stack,
+      screen: validated.screen,
+      platform: validated.platform,
+      appVersion: validated.appVersion,
+      isFatal: Boolean(validated.isFatal),
+    });
+
+    res.status(201).json({ success: true });
   } catch (error) {
     next(error);
   }

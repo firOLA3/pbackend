@@ -1,3 +1,4 @@
+import { ENV } from '../config/env.js';
 import { type Response, type NextFunction } from 'express';
 import {
   User,
@@ -449,13 +450,13 @@ export const savePushToken = async (
       return;
     }
 
-    const { pushToken } = req.body;
-    if (!pushToken) {
-      res.status(400).json({ success: false, message: 'pushToken is required' });
+    const { pushToken } = req.body || {};
+    if (typeof pushToken !== 'string' || !pushToken.trim() || pushToken.trim().length > 255) {
+      res.status(400).json({ success: false, message: 'pushToken must be a valid non-empty string' });
       return;
     }
 
-    req.user.pushToken = pushToken;
+    req.user.pushToken = pushToken.trim();
     await req.user.save();
 
     res.status(200).json({
@@ -679,10 +680,29 @@ export const syncRevenueCatSubscription = async (
     }
 
     const parsed = syncRevenueCatSchema.parse(req.body || {});
-    const serverVerified = await verifyRevenueCatSubscriber(
-      req.user._id.toString(),
-      parsed.entitlementId
-    ).catch(() => null);
+    if (ENV.NODE_ENV === 'production' && !ENV.REVENUECAT_SECRET_API_KEY) {
+      res.status(503).json({
+        success: false,
+        message: 'Store subscription verification requires RevenueCat server credentials in production.',
+      });
+      return;
+    }
+
+    let serverVerified = null;
+    if (ENV.REVENUECAT_SECRET_API_KEY) {
+      serverVerified = await verifyRevenueCatSubscriber(
+        req.user._id.toString(),
+        parsed.entitlementId
+      );
+    }
+
+    if (ENV.NODE_ENV === 'production' && !serverVerified) {
+      res.status(502).json({
+        success: false,
+        message: 'Unable to verify subscription status with RevenueCat.',
+      });
+      return;
+    }
 
     const effective = serverVerified || parsed;
     await applySubscriptionEntitlementUpdate(req.user, effective);

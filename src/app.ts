@@ -2,6 +2,7 @@ import express, { type Request, type Response, type NextFunction } from 'express
 import cors from 'cors';
 import helmet from 'helmet';
 import morgan from 'morgan';
+import mongoose from 'mongoose';
 import path from 'path';
 import { ZodError } from 'zod';
 import { ENV } from './config/env.js';
@@ -18,14 +19,43 @@ import communityRoutes from './routes/community.routes.js';
 import challengeRoutes from './routes/challenge.routes.js';
 import webhookRoutes from './routes/webhook.routes.js';
 
+const buildAllowedOrigins = (): Set<string> => {
+  const origins = new Set<string>();
+  const rawList = [ENV.CLIENT_URL, ...ENV.ALLOWED_ORIGINS.split(',')];
+
+  if (ENV.NODE_ENV !== 'production') {
+    rawList.push('http://localhost:8081', 'http://localhost:19006', 'http://localhost:3000');
+  }
+
+  for (const entry of rawList) {
+    const trimmed = entry.trim();
+    if (trimmed && trimmed !== '*') {
+      origins.add(trimmed);
+    }
+  }
+
+  return origins;
+};
+
 export const createApp = () => {
   const app = express();
+  const allowedOrigins = buildAllowedOrigins();
+
+  app.disable('x-powered-by');
+  // Trust the first reverse-proxy hop (Render / Koyeb / Nginx) so express-rate-limit uses real client IPs
+  app.set('trust proxy', 1);
 
   // Security & utility middleware
   app.use(helmet({ crossOriginResourcePolicy: false }));
   app.use(
     cors({
-      origin: [ENV.CLIENT_URL, 'http://localhost:8081', 'http://localhost:19006', '*'],
+      origin: (origin, callback) => {
+        if (!origin || allowedOrigins.has(origin)) {
+          callback(null, true);
+          return;
+        }
+        callback(null, false);
+      },
       credentials: true,
     })
   );
@@ -44,6 +74,7 @@ export const createApp = () => {
     res.status(200).json({
       status: 'ok',
       service: 'pulsefit-api',
+      database: mongoose.connection.readyState === 1 ? 'connected' : 'disconnected',
       timestamp: new Date().toISOString(),
       uptime: process.uptime(),
     });
@@ -54,6 +85,7 @@ export const createApp = () => {
       status: 'ok',
       service: 'pulsefit-api',
       environment: ENV.NODE_ENV,
+      database: mongoose.connection.readyState === 1 ? 'connected' : 'disconnected',
       timestamp: new Date().toISOString(),
     });
   });
@@ -82,6 +114,14 @@ export const createApp = () => {
 
   // Global Error Handler
   app.use((err: any, _req: Request, res: Response, _next: NextFunction) => {
+    if (err instanceof SyntaxError && 'body' in err) {
+      res.status(400).json({
+        success: false,
+        message: 'Invalid JSON payload',
+      });
+      return;
+    }
+
     // Handle Zod validation errors
     if (err instanceof ZodError || err.name === 'ZodError') {
       res.status(400).json({
@@ -94,9 +134,10 @@ export const createApp = () => {
 
     console.error('Unhandled error:', err);
     const status = err.status || err.statusCode || 500;
+    const hideDetails = ENV.NODE_ENV === 'production' && status >= 500;
     res.status(status).json({
       success: false,
-      message: err.message || 'Internal Server Error',
+      message: hideDetails ? 'Internal Server Error' : err.message || 'Internal Server Error',
       ...(ENV.NODE_ENV === 'development' && { stack: err.stack }),
     });
   });

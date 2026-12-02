@@ -55,7 +55,7 @@ export const challengeCheckInSchema = z.object({
     .optional(),
   value: z.number().min(0, 'Value must be non-negative').max(200000, 'Value is out of range'),
   source: z
-    .enum(['apple_health', 'google_fit', 'workout_session', 'manual'])
+    .enum(['apple_health', 'google_fit', 'health_connect', 'workout_session', 'manual'])
     .default('apple_health'),
 });
 

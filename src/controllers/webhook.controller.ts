@@ -38,6 +38,14 @@ export const handleRevenueCatWebhook = async (
   next: NextFunction
 ): Promise<void> => {
   try {
+    if (ENV.NODE_ENV === 'production' && !ENV.REVENUECAT_WEBHOOK_AUTH_TOKEN) {
+      res.status(503).json({
+        success: false,
+        message: 'Webhook authorization token is not configured for production.',
+      });
+      return;
+    }
+
     if (ENV.REVENUECAT_WEBHOOK_AUTH_TOKEN) {
       const authHeader = req.headers.authorization || '';
       const token = authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : authHeader.trim();

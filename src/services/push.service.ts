@@ -16,8 +16,12 @@ const EXPO_PUSH_TOKEN_REGEX = /^Expo(nent)?PushToken\[[^\]]+\]$/;
 export const isValidExpoPushToken = (token?: string | null): boolean =>
   typeof token === 'string' && EXPO_PUSH_TOKEN_REGEX.test(token.trim());
 
-/** Evaluates whether the current UTC minute falls inside the user's configured quiet hours. */
-export const isWithinQuietHours = (startHHMM?: string, endHHMM?: string): boolean => {
+/** Evaluates whether the given (or current) UTC minute falls inside the user's configured quiet hours. */
+export const isWithinQuietHours = (
+  startHHMM?: string,
+  endHHMM?: string,
+  now: Date = new Date()
+): boolean => {
   if (!startHHMM || !endHHMM) return false;
   const parseMinutes = (hhmm: string) => {
     const [h, m] = hhmm.split(':').map(Number);
@@ -28,7 +32,6 @@ export const isWithinQuietHours = (startHHMM?: string, endHHMM?: string): boolea
   const end = parseMinutes(endHHMM);
   if (start === null || end === null || start === end) return false;
 
-  const now = new Date();
   const current = now.getUTCHours() * 60 + now.getUTCMinutes();
   if (start < end) {
     return current >= start && current < end;

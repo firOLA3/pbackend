@@ -48,3 +48,15 @@ export const communityActionLimiter = rateLimit({
   },
 });
 
+// Telemetry crash log spam guard: max 30 error reports per 15 min per IP
+export const telemetryLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  max: 30,
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: {
+    success: false,
+    message: 'Too many error reports.',
+  },
+});
+

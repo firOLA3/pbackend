@@ -1061,7 +1061,13 @@ export const listReports = async (
       return;
     }
 
-    const statusFilter = req.query.status ? { status: req.query.status } : {};
+    const allowedStatuses = new Set(['open', 'reviewed', 'dismissed', 'removed']);
+    const rawStatus = req.query.status;
+    if (rawStatus !== undefined && (typeof rawStatus !== 'string' || !allowedStatuses.has(rawStatus))) {
+      res.status(400).json({ success: false, message: 'Invalid report status filter' });
+      return;
+    }
+    const statusFilter = rawStatus ? { status: rawStatus } : {};
     const reports = await Report.find(statusFilter).sort({ createdAt: -1 }).limit(100).lean();
     res.status(200).json({ success: true, data: reports });
   } catch (error) {

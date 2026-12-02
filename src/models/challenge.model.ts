@@ -45,7 +45,7 @@ export interface IChallengeDailyLog {
   dateKey: string; // YYYY-MM-DD
   value: number;
   pointsAwarded: number;
-  source: 'apple_health' | 'google_fit' | 'workout_session' | 'manual';
+  source: 'apple_health' | 'google_fit' | 'health_connect' | 'workout_session' | 'manual';
   loggedAt: Date;
 }
 
@@ -66,7 +66,7 @@ const ChallengeDailyLogSchema = new Schema<IChallengeDailyLog>(
     pointsAwarded: { type: Number, required: true, min: 0 },
     source: {
       type: String,
-      enum: ['apple_health', 'google_fit', 'workout_session', 'manual'],
+      enum: ['apple_health', 'google_fit', 'health_connect', 'workout_session', 'manual'],
       required: true,
     },
     loggedAt: { type: Date, default: Date.now },
