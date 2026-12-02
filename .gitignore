@@ -9,8 +9,10 @@ dist/
 .env.*
 !.env.example
 
-# Exercise Media / Public Assets
-public/
+# Runtime user uploads (Cloudinary handles these in production; keep seeded exercises/equipment/muscles tracked)
+public/avatars/
+public/community/
+public/support/
 
 # Logs
 logs/
